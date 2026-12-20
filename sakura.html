@@ -1,0 +1,2184 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Sakura — Interactive 3D Botanical Bloom</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    height: 100%;
+    overflow: hidden;
+    background:
+      radial-gradient(ellipse 75% 70% at 62% 32%, rgba(74, 42, 48, 0.55) 0%, rgba(30, 20, 27, 0.0) 68%),
+      radial-gradient(ellipse 85% 95% at 50% 48%, rgba(44, 28, 38, 0.90) 0%, rgba(16, 11, 16, 1) 76%);
+    background-color: #0e0a0e;
+    color: #f7e6ee;
+    font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    user-select: none;
+    -webkit-user-select: none;
+    touch-action: manipulation;
+  }
+
+  #gl {
+    position: fixed;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    display: block;
+    cursor: pointer;
+    z-index: 2;
+  }
+
+  /* Background dedication text (sits behind the WebGL flower layer) */
+  #dedication {
+    position: fixed;
+    left: 50%;
+    top: max(58px, calc(env(safe-area-inset-top, 16px) + 46px));
+    transform: translateX(-50%);
+    width: min(92vw, 420px);
+    text-align: center;
+    pointer-events: none;
+    z-index: 1;
+    opacity: 0;
+    transition: opacity 1.8s cubic-bezier(0.22, 1, 0.36, 1) 0.5s;
+  }
+  #dedication.visible { opacity: 1; }
+
+  .ded-sub {
+    display: block;
+    font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    font-size: clamp(0.68rem, 2.8vw, 0.86rem);
+    font-weight: 300;
+    letter-spacing: 0.32em;
+    text-transform: uppercase;
+    color: rgba(248, 210, 224, 0.72);
+    margin-bottom: 4px;
+    text-shadow: 0 2px 18px rgba(235, 130, 175, 0.35);
+  }
+  .ded-name {
+    display: block;
+    font-family: Georgia, "Palatino Linotype", "Book Antiqua", Palatino, serif;
+    font-style: italic;
+    font-size: clamp(1.55rem, 7.2vw, 2.4rem);
+    font-weight: 400;
+    line-height: 1.12;
+    letter-spacing: 0.04em;
+    color: rgba(255, 232, 240, 0.88);
+    text-shadow:
+      0 0 24px rgba(244, 150, 188, 0.42),
+      0 2px 14px rgba(20, 8, 16, 0.55);
+  }
+  .ded-heart {
+    display: inline-block;
+    font-style: normal;
+    font-size: 0.88em;
+    vertical-align: 0.04em;
+    filter: drop-shadow(0 0 10px rgba(255, 92, 132, 0.65));
+    animation: heartBeat 2.4s ease-in-out infinite;
+  }
+  @keyframes heartBeat {
+    0%, 100% { transform: scale(1); }
+    14% { transform: scale(1.13); }
+    28% { transform: scale(1); }
+    42% { transform: scale(1.08); }
+    56% { transform: scale(1); }
+  }
+
+  /* On landscape viewports, place in the wide-open left margin beside the flower */
+  @media (min-aspect-ratio: 9/10) {
+    #dedication {
+      left: 5vw;
+      top: 48%;
+      transform: translateY(-50%);
+      width: 24vw;
+      max-width: 340px;
+      text-align: left;
+    }
+    .ded-sub {
+      font-size: clamp(0.75rem, 1.05vw, 0.95rem);
+      margin-bottom: 8px;
+    }
+    .ded-name {
+      font-size: clamp(2.1rem, 3.8vw, 3.5rem);
+    }
+  }
+
+  /* Subtle ambient vignette over canvas */
+  .vignette {
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+    z-index: 3;
+    background: radial-gradient(ellipse 90% 88% at 50% 50%, transparent 56%, rgba(6, 4, 8, 0.62) 100%);
+  }
+
+  /* Initial click/tap-to-start overlay */
+  #start-overlay {
+    position: fixed;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 18px;
+    padding: 24px;
+    text-align: center;
+    cursor: pointer;
+    z-index: 10;
+    background: radial-gradient(ellipse 65% 55% at 50% 50%, rgba(38, 22, 32, 0.35), rgba(10, 7, 12, 0.55));
+    backdrop-filter: blur(2px);
+    transition: opacity 0.85s cubic-bezier(0.22, 1, 0.36, 1), visibility 0.85s ease;
+  }
+  #start-overlay.hidden {
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+  }
+
+  .bloom-ring {
+    width: 92px;
+    height: 92px;
+    border-radius: 50%;
+    border: 1px solid rgba(248, 192, 214, 0.45);
+    display: grid;
+    place-items: center;
+    position: relative;
+    background: radial-gradient(circle, rgba(244, 168, 198, 0.20) 0%, rgba(244, 168, 198, 0.04) 70%);
+    box-shadow: 0 0 42px rgba(244, 152, 188, 0.28), inset 0 0 22px rgba(255, 214, 230, 0.16);
+    animation: pulseRing 2.6s ease-in-out infinite;
+    transition: transform 0.25s ease, border-color 0.25s ease;
+  }
+  .bloom-ring::after {
+    content: "";
+    position: absolute;
+    inset: -12px;
+    border-radius: 50%;
+    border: 1px solid rgba(248, 192, 214, 0.18);
+    animation: rippleRing 2.6s ease-out infinite;
+  }
+  #start-overlay:hover .bloom-ring {
+    transform: scale(1.07);
+    border-color: rgba(255, 214, 230, 0.8);
+  }
+  .bloom-ring svg {
+    width: 40px;
+    height: 40px;
+    filter: drop-shadow(0 0 10px rgba(255, 190, 214, 0.65));
+  }
+
+  @keyframes pulseRing {
+    0%, 100% { transform: scale(1); }
+    50% { transform: scale(1.05); }
+  }
+  @keyframes rippleRing {
+    0% { transform: scale(0.92); opacity: 0.7; }
+    100% { transform: scale(1.38); opacity: 0; }
+  }
+
+  .start-title {
+    margin: 0;
+    font-size: clamp(1.35rem, 3.2vw, 2rem);
+    font-weight: 300;
+    letter-spacing: 0.24em;
+    text-transform: uppercase;
+    color: #ffeaf2;
+    text-shadow: 0 2px 24px rgba(240, 145, 182, 0.45);
+  }
+  .start-sub {
+    margin: -8px 0 0;
+    font-size: 0.78rem;
+    letter-spacing: 0.22em;
+    text-transform: uppercase;
+    color: rgba(246, 208, 224, 0.72);
+  }
+
+  /* Small top-right controls */
+  #controls {
+    position: fixed;
+    top: max(18px, env(safe-area-inset-top, 16px));
+    right: max(18px, env(safe-area-inset-right, 16px));
+    display: flex;
+    gap: 8px;
+    z-index: 6;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.6s ease;
+  }
+  #controls.visible {
+    opacity: 1;
+    pointer-events: auto;
+  }
+  .ctrl-btn {
+    border: 1px solid rgba(248, 198, 218, 0.28);
+    background: rgba(22, 14, 20, 0.45);
+    backdrop-filter: blur(8px);
+    color: #fae3ed;
+    font-size: 0.68rem;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    padding: 8px 13px;
+    border-radius: 999px;
+    cursor: pointer;
+    transition: background 0.2s ease, border-color 0.2s ease, transform 0.15s ease;
+  }
+  .ctrl-btn:hover {
+    background: rgba(244, 160, 194, 0.20);
+    border-color: rgba(255, 214, 230, 0.65);
+  }
+  .ctrl-btn:active { transform: scale(0.96); }
+
+  #fallback {
+    display: none;
+    position: fixed;
+    inset: 0;
+    place-items: center;
+    padding: 24px;
+    text-align: center;
+    color: #f7dce6;
+  }
+</style>
+</head>
+<body>
+<div id="dedication" aria-hidden="true">
+  <span class="ded-sub">For You</span>
+  <span class="ded-name">Dolly <span class="ded-heart">❤️</span></span>
+</div>
+<canvas id="gl"></canvas>
+<div class="vignette"></div>
+
+<div id="start-overlay" role="button" tabindex="0" aria-label="Tap or click to start Sakura blooming animation">
+  <div class="bloom-ring">
+    <svg viewBox="0 0 64 64" fill="none" aria-hidden="true">
+      <path d="M32 30C27 22 24 14 28 8C30 11 31.5 11.5 32 13C32.5 11.5 34 11 36 8C40 14 37 22 32 30Z" fill="rgba(255,212,228,0.88)"/>
+      <path d="M34 31C42 26 50 24 55 29C52 31 51.5 32.5 50 33C51.5 33.8 52 35.2 54 37.5C47.5 40.5 40.5 36.5 34 31Z" fill="rgba(250,192,214,0.84)"/>
+      <path d="M33 34C38 41 42 48 39 55C36.5 52.8 35 53 34 51.8C33.4 53.3 32.5 54 30.8 56C25.5 51.5 27.5 42.5 33 34Z" fill="rgba(246,178,204,0.80)"/>
+      <path d="M30 33C24 41 18 46 11 43C13.2 40.2 12.8 38.8 14 37.6C12.3 37.2 11.5 36.4 9.5 34.8C13.5 29.2 22.5 29.8 30 33Z" fill="rgba(250,192,214,0.82)"/>
+      <path d="M30 30C21 26 14 21 15 14C18.2 15.2 19.6 14.5 21 15.5C21.2 13.8 22 12.8 23.2 10.6C29.5 13 30.5 22 30 30Z" fill="rgba(255,212,228,0.86)"/>
+      <circle cx="32" cy="31.5" r="3.4" fill="#ffd978"/>
+    </svg>
+  </div>
+  <h1 class="start-title">Tap to Bloom</h1>
+  <p class="start-sub">Prunus serrulata &middot; 3D Sequence &amp; Ambient Audio</p>
+</div>
+
+<div id="controls">
+  <button class="ctrl-btn" id="btn-sound" type="button">Sound: On</button>
+  <button class="ctrl-btn" id="btn-pause" type="button">Pause</button>
+  <button class="ctrl-btn" id="btn-replay" type="button">Replay</button>
+</div>
+
+<div id="fallback">WebGL is required to play this 3D Sakura animation.</div>
+
+<script>
+(() => {
+"use strict";
+
+// ============================================================================
+// MATH, PRNG & EASING UTILITIES
+// ============================================================================
+const TAU = Math.PI * 2;
+const DURATION = 18.0;
+
+function mulberry32(seed) {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6D2B79F5) >>> 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+const rnd = (rng, lo, hi) => lo + rng() * (hi - lo);
+const clamp = (x, lo = 0, hi = 1) => x < lo ? lo : x > hi ? hi : x;
+const smoothstep = (e0, e1, x) => {
+  const t = clamp((x - e0) / Math.max(1e-6, e1 - e0));
+  return t * t * (3 - 2 * t);
+};
+const smootherstep = (e0, e1, x) => {
+  const t = clamp((x - e0) / Math.max(1e-6, e1 - e0));
+  return t * t * t * (t * (t * 6 - 15) + 10);
+};
+
+const v3add = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+const v3sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const v3scale = (a, s) => [a[0] * s, a[1] * s, a[2] * s];
+const v3dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const v3cross = (a, b) => [
+  a[1] * b[2] - a[2] * b[1],
+  a[2] * b[0] - a[0] * b[2],
+  a[0] * b[1] - a[1] * b[0],
+];
+const v3len = a => Math.hypot(a[0], a[1], a[2]);
+const v3norm = a => {
+  const l = Math.hypot(a[0], a[1], a[2]);
+  return l > 1e-7 ? [a[0] / l, a[1] / l, a[2] / l] : [0, 1, 0];
+};
+const mix3 = (a, b, t) => [
+  a[0] + (b[0] - a[0]) * t,
+  a[1] + (b[1] - a[1]) * t,
+  a[2] + (b[2] - a[2]) * t,
+];
+
+function rotXVec(v, a) {
+  const c = Math.cos(a), s = Math.sin(a);
+  return [v[0], c * v[1] - s * v[2], s * v[1] + c * v[2]];
+}
+function rotYVec(v, a) {
+  const c = Math.cos(a), s = Math.sin(a);
+  return [c * v[0] + s * v[2], v[1], -s * v[0] + c * v[2]];
+}
+function rotZVec(v, a) {
+  const c = Math.cos(a), s = Math.sin(a);
+  return [c * v[0] - s * v[1], s * v[0] + c * v[1], v[2]];
+}
+function buildBasisFromDir(axis) {
+  const y = v3norm(axis);
+  const ref = Math.abs(y[2]) < 0.9 ? [0, 0, 1] : [1, 0, 0];
+  const x = v3norm(v3cross(ref, y));
+  const z = v3norm(v3cross(x, y));
+  return [x, y, z]; // columns
+}
+const applyBasis = (b, v) => [
+  b[0][0] * v[0] + b[1][0] * v[1] + b[2][0] * v[2],
+  b[0][1] * v[0] + b[1][1] * v[1] + b[2][1] * v[2],
+  b[0][2] * v[0] + b[1][2] * v[1] + b[2][2] * v[2],
+];
+
+function evalCubicBezier(p0, p1, p2, p3, uArr) {
+  const pos = [], tan = [];
+  for (let i = 0; i < uArr.length; i++) {
+    const t = uArr[i], m = 1 - t;
+    const b0 = m * m * m, b1 = 3 * m * m * t, b2 = 3 * m * t * t, b3 = t * t * t;
+    pos.push([
+      b0 * p0[0] + b1 * p1[0] + b2 * p2[0] + b3 * p3[0],
+      b0 * p0[1] + b1 * p1[1] + b2 * p2[1] + b3 * p3[1],
+      b0 * p0[2] + b1 * p1[2] + b2 * p2[2] + b3 * p3[2],
+    ]);
+    const d0 = 3 * m * m, d1 = 6 * m * t, d2 = 3 * t * t;
+    tan.push([
+      d0 * (p1[0] - p0[0]) + d1 * (p2[0] - p1[0]) + d2 * (p3[0] - p2[0]),
+      d0 * (p1[1] - p0[1]) + d1 * (p2[1] - p1[1]) + d2 * (p3[1] - p2[1]),
+      d0 * (p1[2] - p0[2]) + d1 * (p2[2] - p1[2]) + d2 * (p3[2] - p2[2]),
+    ]);
+  }
+  return { pos, tan };
+}
+
+function computeBishopFrame(tangents) {
+  const N1 = [], N2 = [];
+  const t0 = tangents[0];
+  const ref = Math.abs(t0[2]) < 0.9 ? [0, 0, 1] : [1, 0, 0];
+  let n1 = v3norm(v3cross(ref, t0));
+  let n2 = v3norm(v3cross(t0, n1));
+  N1.push(n1); N2.push(n2);
+  for (let i = 1; i < tangents.length; i++) {
+    const ti = tangents[i];
+    const d = v3dot(n1, ti);
+    let proj = v3sub(n1, v3scale(ti, d));
+    if (v3len(proj) < 1e-5) {
+      const r2 = Math.abs(ti[2]) < 0.9 ? [0, 0, 1] : [1, 0, 0];
+      proj = v3cross(r2, ti);
+    }
+    n1 = v3norm(proj);
+    n2 = v3norm(v3cross(ti, n1));
+    N1.push(n1); N2.push(n2);
+  }
+  return { N1, N2 };
+}
+
+function computeGridNormals(P, Nu, Nv) {
+  const N = new Array(Nu * Nv);
+  for (let i = 0; i < Nu; i++) {
+    const i0 = Math.max(0, i - 1), i1 = Math.min(Nu - 1, i + 1);
+    for (let j = 0; j < Nv; j++) {
+      const j0 = Math.max(0, j - 1), j1 = Math.min(Nv - 1, j + 1);
+      const du = v3sub(P[i1 * Nv + j], P[i0 * Nv + j]);
+      const dv = v3sub(P[i * Nv + j1], P[i * Nv + j0]);
+      N[i * Nv + j] = v3norm(v3cross(dv, du));
+    }
+  }
+  return N;
+}
+
+function linspace(lo, hi, n) {
+  const out = new Float32Array(n);
+  if (n === 1) { out[0] = lo; return out; }
+  const step = (hi - lo) / (n - 1);
+  for (let i = 0; i < n; i++) out[i] = lo + i * step;
+  return out;
+}
+
+// ============================================================================
+// WEBGL INITIALIZATION
+// ============================================================================
+const cv = document.getElementById("gl");
+const gl = cv.getContext("webgl", { antialias: true, alpha: true, premultipliedAlpha: false });
+if (!gl) {
+  document.getElementById("fallback").style.display = "grid";
+  document.getElementById("start-overlay").style.display = "none";
+  throw new Error("WebGL unavailable");
+}
+
+function compileShader(type, src) {
+  const s = gl.createShader(type);
+  gl.shaderSource(s, src);
+  gl.compileShader(s);
+  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
+    throw new Error(gl.getShaderInfoLog(s) || "Shader compile error");
+  }
+  return s;
+}
+function makeProgram(vsSrc, fsSrc) {
+  const p = gl.createProgram();
+  gl.attachShader(p, compileShader(gl.VERTEX_SHADER, vsSrc));
+  gl.attachShader(p, compileShader(gl.FRAGMENT_SHADER, fsSrc));
+  gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) {
+    throw new Error(gl.getProgramInfoLog(p) || "Program link error");
+  }
+  return p;
+}
+
+// Solid PBR/SSS botanical shader (supports closed->open morph, scale swell, breeze, wavefront slice)
+const SOLID_VS = `
+precision highp float;
+attribute vec3 aPosO;
+attribute vec3 aNormO;
+attribute vec3 aColO;
+attribute vec3 aPosC;
+attribute vec3 aNormC;
+attribute vec3 aColC;
+attribute vec3 aUVD; // x=u, y=v, z=delay
+
+uniform mat3 uCamRot;
+uniform vec3 uCamTarget;
+uniform float uCamDist;
+uniform vec2 uFov; // fx, fy
+uniform float uTime;
+uniform vec3 uWind;
+
+uniform vec4 uTime1; // wire_t0, wire_t1, surf_t0, surf_t1
+uniform vec4 uTime2; // bloom_t0, bloom_t1, scale_t0, scale_t1
+uniform vec3 uAnchor;
+uniform vec2 uScaleCfg; // init_scale, sway_amp
+uniform float uHasScale;
+uniform float uIsDrifter;
+uniform mat3 uDriftRot;
+uniform vec3 uDriftPos;
+uniform float uDriftScale;
+
+varying vec3 vNormCam;
+varying vec3 vCol;
+varying float vU;
+varying float vSurfProg;
+
+float smoother(float e0, float e1, float x) {
+  float t = clamp((x - e0) / max(0.0001, e1 - e0), 0.0, 1.0);
+  return t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
+}
+
+void main() {
+  float dly = aUVD.z;
+  float bProg = smoother(uTime2.x + dly, uTime2.y + dly, uTime);
+  float sProg = smoother(uTime1.z + dly, uTime1.w + dly, uTime);
+
+  vec3 pos = mix(aPosC, aPosO, bProg);
+  vec3 nrm = normalize(mix(aNormC, aNormO, bProg) + vec3(0.0, 0.00001, 0.0));
+  vec3 col = mix(aColC, aColO, bProg);
+
+  if (uIsDrifter > 0.5) {
+    pos = uDriftPos + uDriftRot * (pos * uDriftScale);
+    nrm = uDriftRot * nrm;
+    sProg = 1.0;
+  } else {
+    if (uHasScale > 0.5) {
+      float scProg = smoother(uTime2.z + dly, uTime2.w + dly, uTime);
+      float sc = mix(uScaleCfg.x, 1.0, scProg);
+      pos = uAnchor + (pos - uAnchor) * sc;
+    }
+    if (uScaleCfg.y > 0.0) {
+      float distA = length(pos - uAnchor);
+      pos += pow(max(distA, 0.0001), 1.35) * uScaleCfg.y * uWind;
+    }
+  }
+
+  vec3 pRel = uCamRot * (pos - uCamTarget);
+  float zDepth = max(uCamDist - pRel.z, 0.25);
+  vec2 ndc = vec2(pRel.x * uFov.x / zDepth, (pRel.y / zDepth) * uFov.y - 0.04);
+
+  gl_Position = vec4(ndc, (zDepth - 4.5) * 0.18, 1.0);
+  vNormCam = uCamRot * nrm;
+  vCol = col;
+  vU = aUVD.x;
+  vSurfProg = sProg;
+}
+`;
+
+const SOLID_FS = `
+precision highp float;
+varying vec3 vNormCam;
+varying vec3 vCol;
+varying float vU;
+varying float vSurfProg;
+
+uniform vec3 uMat; // sss_strength, spec_strength, shininess
+uniform float uAlpha;
+
+void main() {
+  if (vSurfProg <= 0.003 || vU > vSurfProg) discard;
+
+  vec3 N = normalize(vNormCam);
+  if (N.z < 0.0) N = -N;
+
+  vec3 L_key  = normalize(vec3(-0.38, 0.58, 0.72));
+  vec3 L_fill = normalize(vec3(0.68, -0.18, 0.71));
+  vec3 L_rim  = normalize(vec3(0.15, 0.75, -0.64));
+  vec3 V      = vec3(0.0, 0.0, 1.0);
+
+  float diffKey  = clamp((dot(N, L_key) + 0.22) / 1.22, 0.0, 1.0);
+  float diffFill = clamp((dot(N, L_fill) + 0.35) / 1.35, 0.0, 1.0);
+
+  float ndotv = clamp(dot(N, V), 0.0, 1.0);
+  float fresnelRim = pow(max(1.0 - ndotv, 0.0), 2.2);
+  float backTrans = clamp(dot(N, L_rim) * 0.5 + 0.5, 0.0, 1.0);
+  float sss = uMat.x * (0.55 * fresnelRim + 0.45 * backTrans);
+
+  vec3 H = normalize(L_key + V);
+  float ndoth = clamp(dot(N, H), 0.0, 1.0);
+  float spec = uMat.y * pow(max(ndoth, 0.0), uMat.z);
+
+  vec3 keyCol  = vec3(1.02, 0.98, 0.95);
+  vec3 fillCol = vec3(0.78, 0.82, 0.92);
+  vec3 sssCol  = vec3(1.02, 0.74, 0.84);
+
+  vec3 lit = vCol * (0.20 + 0.68 * diffKey * keyCol + 0.18 * diffFill * fillCol)
+           + vCol * sss * sssCol
+           + spec * vec3(1.0, 0.96, 0.94);
+
+  // Glowing peach-gold growth wavefront edge
+  if (vSurfProg < 0.992) {
+    float distEdge = vSurfProg - vU;
+    float edgeT = distEdge / 0.075;
+    float rimGlow = exp(-(edgeT * edgeT)) * step(-0.01, distEdge);
+    lit += 0.48 * rimGlow * vec3(1.0, 0.82, 0.68);
+  }
+
+  lit = clamp(lit, 0.0, 1.25);
+  lit = lit / (1.0 + 0.20 * lit) * 1.12;
+  gl_FragColor = vec4(clamp(lit, 0.0, 1.0), uAlpha);
+}
+`;
+
+// Glowing parametric wireframe overlay shader
+const WIRE_VS = `
+precision highp float;
+attribute vec3 aPosO;
+attribute vec3 aPosC;
+attribute vec3 aUVD;
+
+uniform mat3 uCamRot;
+uniform vec3 uCamTarget;
+uniform float uCamDist;
+uniform vec2 uFov;
+uniform float uTime;
+uniform vec3 uWind;
+
+uniform vec4 uTime1;
+uniform vec4 uTime2;
+uniform vec3 uAnchor;
+uniform vec2 uScaleCfg;
+uniform float uHasScale;
+
+varying float vU;
+varying float vWProg;
+varying float vSProg;
+
+float smoother(float e0, float e1, float x) {
+  float t = clamp((x - e0) / max(0.0001, e1 - e0), 0.0, 1.0);
+  return t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
+}
+
+void main() {
+  float dly = aUVD.z;
+  float wProg = smoother(uTime1.x + dly, uTime1.y + dly, uTime);
+  float sProg = smoother(uTime1.z + dly, uTime1.w + dly, uTime);
+  float bProg = smoother(uTime2.x + dly, uTime2.y + dly, uTime);
+
+  vec3 pos = mix(aPosC, aPosO, bProg);
+  if (uHasScale > 0.5) {
+    float scProg = smoother(uTime2.z + dly, uTime2.w + dly, uTime);
+    pos = uAnchor + (pos - uAnchor) * mix(uScaleCfg.x, 1.0, scProg);
+  }
+  if (uScaleCfg.y > 0.0) {
+    pos += pow(max(length(pos - uAnchor), 0.0001), 1.35) * uScaleCfg.y * uWind;
+  }
+
+  vec3 pRel = uCamRot * (pos - uCamTarget);
+  float zDepth = max(uCamDist - pRel.z - 0.015, 0.25);
+  vec2 ndc = vec2(pRel.x * uFov.x / zDepth, (pRel.y / zDepth) * uFov.y - 0.04);
+
+  gl_Position = vec4(ndc, (zDepth - 4.5) * 0.18, 1.0);
+  vU = aUVD.x;
+  vWProg = wProg;
+  vSProg = sProg;
+}
+`;
+
+const WIRE_FS = `
+precision highp float;
+varying float vU;
+varying float vWProg;
+varying float vSProg;
+
+uniform vec3 uWireCol;
+uniform float uWireAlpha;
+
+void main() {
+  if (vWProg <= 0.01 || vU > vWProg) discard;
+  float edgeT = (vWProg - vU) / 0.14;
+  float edge = exp(-(edgeT * edgeT)) * 0.45;
+  float a = uWireAlpha * (0.28 + 0.72 * (1.0 - 0.85 * smoothstep(0.55, 1.0, vSProg)) + edge);
+  if (a < 0.02) discard;
+  gl_FragColor = vec4(uWireCol, clamp(a, 0.0, 0.85));
+}
+`;
+
+// Soft radial point sprite shader for golden pollen anthers & atmospheric bokeh
+const PTS_VS = `
+precision highp float;
+attribute vec3 aPos;
+attribute vec3 aCol;
+attribute vec2 aSizeAlpha; // sizePx, alpha
+
+uniform mat3 uCamRot;
+uniform vec3 uCamTarget;
+uniform float uCamDist;
+uniform vec2 uFov;
+uniform float uDpr;
+
+varying vec3 vCol;
+varying float vAlpha;
+
+void main() {
+  vec3 pRel = uCamRot * (aPos - uCamTarget);
+  float zDepth = max(uCamDist - pRel.z, 0.25);
+  vec2 ndc = vec2(pRel.x * uFov.x / zDepth, (pRel.y / zDepth) * uFov.y - 0.04);
+  gl_Position = vec4(ndc, (zDepth - 4.5) * 0.18, 1.0);
+  gl_PointSize = aSizeAlpha.x * uDpr * (4.3 / zDepth);
+  vCol = aCol;
+  vAlpha = aSizeAlpha.y;
+}
+`;
+
+const PTS_FS = `
+precision highp float;
+varying vec3 vCol;
+varying float vAlpha;
+uniform float uSoft; // 0 = crisp pollen anther, 1 = soft bokeh
+
+void main() {
+  vec2 p = gl_PointCoord * 2.0 - 1.0;
+  float d = dot(p, p);
+  if (d > 1.0) discard;
+  float falloff = uSoft > 0.5
+    ? pow(max(1.0 - d, 0.0001), 1.9)
+    : smoothstep(1.0, 0.32, d);
+  gl_FragColor = vec4(vCol, vAlpha * falloff);
+}
+`;
+
+const pSolid = makeProgram(SOLID_VS, SOLID_FS);
+const pWire  = makeProgram(WIRE_VS, WIRE_FS);
+const pPts   = makeProgram(PTS_VS, PTS_FS);
+
+function getLocs(prog, attrs, unifs) {
+  const A = {}, U = {};
+  for (const n of attrs) A[n] = gl.getAttribLocation(prog, n);
+  for (const n of unifs) U[n] = gl.getUniformLocation(prog, n);
+  return { A, U };
+}
+
+const sLoc = getLocs(pSolid,
+  ["aPosO","aNormO","aColO","aPosC","aNormC","aColC","aUVD"],
+  ["uCamRot","uCamTarget","uCamDist","uFov","uTime","uWind","uTime1","uTime2","uAnchor","uScaleCfg","uHasScale","uIsDrifter","uDriftRot","uDriftPos","uDriftScale","uMat","uAlpha"]
+);
+const wLoc = getLocs(pWire,
+  ["aPosO","aPosC","aUVD"],
+  ["uCamRot","uCamTarget","uCamDist","uFov","uTime","uWind","uTime1","uTime2","uAnchor","uScaleCfg","uHasScale","uWireCol","uWireAlpha"]
+);
+const pLoc = getLocs(pPts,
+  ["aPos","aCol","aSizeAlpha"],
+  ["uCamRot","uCamTarget","uCamDist","uFov","uDpr","uSoft"]
+);
+
+// ============================================================================
+// GPU MESH BUILDER
+// ============================================================================
+function uploadGridMesh(Nu, Nv, posO, colO, posC, colC, opts) {
+  const normO = computeGridNormals(posO, Nu, Nv);
+  const normC = posC ? computeGridNormals(posC, Nu, Nv) : normO;
+  const pC = posC || posO;
+  const cC = colC || colO;
+  const count = Nu * Nv;
+  const verts = new Float32Array(count * 21); // 3*6 + 3
+  const dly = opts.delay || 0;
+  for (let i = 0; i < Nu; i++) {
+    const u = Nu > 1 ? i / (Nu - 1) : 0;
+    for (let j = 0; j < Nv; j++) {
+      const v = Nv > 1 ? -1 + (2 * j) / (Nv - 1) : 0;
+      const k = i * Nv + j;
+      const o = k * 21;
+      const po = posO[k], no = normO[k], co = colO[k];
+      const pc = pC[k], nc = normC[k], cc = cC[k];
+      verts[o]      = po[0]; verts[o + 1]  = po[1]; verts[o + 2]  = po[2];
+      verts[o + 3]  = no[0]; verts[o + 4]  = no[1]; verts[o + 5]  = no[2];
+      verts[o + 6]  = co[0]; verts[o + 7]  = co[1]; verts[o + 8]  = co[2];
+      verts[o + 9]  = pc[0]; verts[o + 10] = pc[1]; verts[o + 11] = pc[2];
+      verts[o + 12] = nc[0]; verts[o + 13] = nc[1]; verts[o + 14] = nc[2];
+      verts[o + 15] = cc[0]; verts[o + 16] = cc[1]; verts[o + 17] = cc[2];
+      verts[o + 18] = u;     verts[o + 19] = v;     verts[o + 20] = dly;
+    }
+  }
+  const triIdx = [];
+  for (let i = 0; i < Nu - 1; i++) {
+    for (let j = 0; j < Nv - 1; j++) {
+      const a = i * Nv + j;
+      const b = (i + 1) * Nv + j;
+      const c = (i + 1) * Nv + (j + 1);
+      const d = i * Nv + (j + 1);
+      triIdx.push(a, b, c, a, c, d);
+    }
+  }
+  const wireIdx = [];
+  const su = opts.wireStrideU || 5;
+  const sv = opts.wireStrideV || 4;
+  for (let j = 0; j < Nv; j += sv) {
+    for (let i = 0; i < Nu - 1; i++) wireIdx.push(i * Nv + j, (i + 1) * Nv + j);
+  }
+  if ((Nv - 1) % sv !== 0) {
+    const j = Nv - 1;
+    for (let i = 0; i < Nu - 1; i++) wireIdx.push(i * Nv + j, (i + 1) * Nv + j);
+  }
+  for (let i = 0; i < Nu; i += su) {
+    for (let j = 0; j < Nv - 1; j++) wireIdx.push(i * Nv + j, i * Nv + j + 1);
+  }
+
+  const vbo = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+  gl.bufferData(gl.ARRAY_BUFFER, verts, gl.STATIC_DRAW);
+
+  const ibo = gl.createBuffer();
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ibo);
+  gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(triIdx), gl.STATIC_DRAW);
+
+  const wbo = gl.createBuffer();
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, wbo);
+  gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(wireIdx), gl.STATIC_DRAW);
+
+  return {
+    vbo, ibo, wbo,
+    triCount: triIdx.length,
+    wireCount: wireIdx.length,
+    wire_t0: opts.wire_t0, wire_t1: opts.wire_t1,
+    surf_t0: opts.surf_t0, surf_t1: opts.surf_t1,
+    bloom_t0: opts.bloom_t0 !== undefined ? opts.bloom_t0 : opts.surf_t0,
+    bloom_t1: opts.bloom_t1 !== undefined ? opts.bloom_t1 : opts.surf_t1,
+    scale_t0: opts.scale_t0, scale_t1: opts.scale_t1,
+    scale_init: opts.scale_init || 1.0,
+    hasScale: opts.scale_t0 !== undefined ? 1.0 : 0.0,
+    anchor: opts.anchor || [0, 0, 0],
+    sway: opts.sway || 0.0,
+    sss: opts.sss || 0.25,
+    spec: opts.spec || 0.20,
+    shiny: opts.shiny || 20.0,
+    wireColor: opts.wireColor || [0.96, 0.64, 0.76],
+    extraWire: opts.extraWire || null,
+    alpha: opts.alpha !== undefined ? opts.alpha : 1.0,
+  };
+}
+
+function mergeGridsToMesh(grids, opts) {
+  const vertsArr = [];
+  const triIdx = [];
+  const wireIdx = [];
+  let vBase = 0;
+  for (const g of grids) {
+    const normO = computeGridNormals(g.posO, g.Nu, g.Nv);
+    const normC = g.posC ? computeGridNormals(g.posC, g.Nu, g.Nv) : normO;
+    const pC = g.posC || g.posO;
+    const cC = g.colC || g.colO;
+    const dly = g.delay || 0;
+    for (let i = 0; i < g.Nu; i++) {
+      const u = g.Nu > 1 ? i / (g.Nu - 1) : 0;
+      for (let j = 0; j < g.Nv; j++) {
+        const v = g.Nv > 1 ? -1 + (2 * j) / (g.Nv - 1) : 0;
+        const k = i * g.Nv + j;
+        const po = g.posO[k], no = normO[k], co = g.colO[k];
+        const pc = pC[k], nc = normC[k], cc = cC[k];
+        vertsArr.push(
+          po[0], po[1], po[2], no[0], no[1], no[2], co[0], co[1], co[2],
+          pc[0], pc[1], pc[2], nc[0], nc[1], nc[2], cc[0], cc[1], cc[2],
+          u, v, dly
+        );
+      }
+    }
+    for (let i = 0; i < g.Nu - 1; i++) {
+      for (let j = 0; j < g.Nv - 1; j++) {
+        const a = vBase + i * g.Nv + j;
+        const b = vBase + (i + 1) * g.Nv + j;
+        const c = vBase + (i + 1) * g.Nv + (j + 1);
+        const d = vBase + i * g.Nv + (j + 1);
+        triIdx.push(a, b, c, a, c, d);
+      }
+    }
+    for (let i = 0; i < g.Nu - 1; i++) {
+      wireIdx.push(vBase + i * g.Nv, vBase + (i + 1) * g.Nv);
+    }
+    vBase += g.Nu * g.Nv;
+  }
+  const vbo = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(vertsArr), gl.STATIC_DRAW);
+
+  const ibo = gl.createBuffer();
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ibo);
+  gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(triIdx), gl.STATIC_DRAW);
+
+  const wbo = gl.createBuffer();
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, wbo);
+  gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(wireIdx), gl.STATIC_DRAW);
+
+  return {
+    vbo, ibo, wbo,
+    triCount: triIdx.length,
+    wireCount: wireIdx.length,
+    wire_t0: opts.wire_t0, wire_t1: opts.wire_t1,
+    surf_t0: opts.surf_t0, surf_t1: opts.surf_t1,
+    bloom_t0: opts.bloom_t0, bloom_t1: opts.bloom_t1,
+    scale_t0: undefined, scale_t1: undefined, scale_init: 1.0, hasScale: 0.0,
+    anchor: opts.anchor,
+    sway: opts.sway || 0.22,
+    sss: opts.sss || 0.30,
+    spec: opts.spec || 0.28,
+    shiny: opts.shiny || 22.0,
+    wireColor: opts.wireColor || [0.98, 0.84, 0.62],
+    extraWire: null,
+    alpha: 1.0,
+  };
+}
+
+// ============================================================================
+// PROCEDURAL 3D SAKURA BOTANICAL GENERATORS
+// ============================================================================
+const MESHES = [];
+const ANTHERS = []; // { closed, open, anchor, rad, t0, t1, b0, b1, dly }
+
+function genBranch(p0, p1, p2, p3, rBase, rTip, Nu, Nv, wire_t0, wire_t1, surf_t0, surf_t1, knots, seed) {
+  const rng = mulberry32(seed);
+  const uArr = linspace(0, 1, Nu);
+  const vArr = linspace(-1, 1, Nv);
+  const { pos, tan } = evalCubicBezier(p0, p1, p2, p3, uArr);
+  const T = tan.map(v3norm);
+  const { N1, N2 } = computeBishopFrame(T);
+
+  const cDeep = [0.17, 0.10, 0.09];
+  const cMid  = [0.31, 0.18, 0.15];
+  const cWarm = [0.43, 0.25, 0.20];
+  const cLent = [0.62, 0.47, 0.39];
+  const cLich = [0.34, 0.37, 0.26];
+
+  const ph1 = rng() * TAU, ph2 = rng() * TAU;
+  const lenticels = [];
+  const nL = Math.floor(Nu * 0.72);
+  for (let k = 0; k < nL; k++) {
+    lenticels.push([rnd(rng, 0.05, 0.92), rnd(rng, -0.85, 0.85), rnd(rng, 0.008, 0.017), rnd(rng, 0.08, 0.18), rnd(rng, 0.35, 0.65)]);
+  }
+
+  const posO = new Array(Nu * Nv);
+  const colO = new Array(Nu * Nv);
+
+  for (let i = 0; i < Nu; i++) {
+    const ui = uArr[i];
+    let r = rBase * Math.pow(1 - ui, 0.86) + rTip * Math.pow(ui, 0.86);
+    if (knots) {
+      for (const [ku, ka] of knots) r *= 1 + ka * Math.exp(-Math.pow((ui - ku) / 0.06, 2));
+    }
+    const g1 = 0.014 * rBase * Math.sin(ui * 4 * Math.PI + ph1);
+    const g2 = 0.014 * rBase * Math.cos(ui * 5 * Math.PI + ph2);
+    const cI = [
+      pos[i][0] + g1 * N1[i][0] + g2 * N2[i][0],
+      pos[i][1] + g1 * N1[i][1] + g2 * N2[i][1],
+      pos[i][2] + g1 * N1[i][2] + g2 * N2[i][2],
+    ];
+    const tipWarm = smoothstep(0.65, 1.0, ui) * 0.26;
+    const uFade = 1 - smoothstep(0.35, 0.75, ui);
+
+    for (let j = 0; j < Nv; j++) {
+      const vj = vArr[j];
+      const th = (vj + 1) * Math.PI;
+      const rough = 1 + 0.042 * Math.cos(5 * th + 3.2 * ui + ph1)
+                      + 0.025 * Math.sin(9 * th - 5.5 * ui + ph2)
+                      + 0.015 * Math.cos(14 * th + 10 * ui);
+      const rad = r * rough;
+      const ct = Math.cos(th), st = Math.sin(th);
+      const k = i * Nv + j;
+      posO[k] = [
+        cI[0] + rad * (ct * N1[i][0] + st * N2[i][0]),
+        cI[1] + rad * (ct * N1[i][1] + st * N2[i][1]),
+        cI[2] + rad * (ct * N1[i][2] + st * N2[i][2]),
+      ];
+      const ridge = 0.5 + 0.5 * Math.cos(5 * th + 3.2 * ui + ph1);
+      const fine = 0.5 + 0.5 * Math.sin(11 * th - 7.5 * ui + ph2);
+      let c = mix3(cDeep, cMid, ridge);
+      c = [
+        c[0] + 0.24 * fine * (cWarm[0] - cMid[0]),
+        c[1] + 0.24 * fine * (cWarm[1] - cMid[1]),
+        c[2] + 0.24 * fine * (cWarm[2] - cMid[2]),
+      ];
+      c = mix3(c, cWarm, tipWarm);
+      for (let l = 0; l < lenticels.length; l++) {
+        const lt = lenticels[l];
+        const du = (ui - lt[0]) / lt[2];
+        if (Math.abs(du) > 2.5) continue;
+        const dv = (vj - lt[1]) / lt[3];
+        const d2 = du * du + dv * dv;
+        if (d2 < 6.0) c = mix3(c, cLent, lt[4] * Math.exp(-d2));
+      }
+      if (rBase > 0.06) {
+        const lf = clamp(Math.sin(3 * th + 4.5 * ui + ph1) - 0.55) * 0.35 * uFade;
+        if (lf > 0) c = mix3(c, cLich, lf);
+      }
+      colO[k] = c;
+    }
+  }
+
+  MESHES.push(uploadGridMesh(Nu, Nv, posO, colO, null, null, {
+    wire_t0, wire_t1, surf_t0, surf_t1,
+    sss: 0.06, spec: 0.16, shiny: 12,
+    wireColor: [0.92, 0.68, 0.45], wireStrideU: 5, wireStrideV: 3,
+  }));
+  return { pos, tan: T };
+}
+
+function genPedicel(p0, p1, p2, p3, scale, wire_t0, wire_t1, surf_t0, surf_t1) {
+  const Nu = 18, Nv = 11;
+  const uArr = linspace(0, 1, Nu);
+  const vArr = linspace(-1, 1, Nv);
+  const { pos, tan } = evalCubicBezier(p0, p1, p2, p3, uArr);
+  const T = tan.map(v3norm);
+  const { N1, N2 } = computeBishopFrame(T);
+  const cBase = [0.32, 0.45, 0.20], cMid = [0.42, 0.34, 0.22], cCup = [0.46, 0.15, 0.21];
+  const posO = new Array(Nu * Nv), colO = new Array(Nu * Nv);
+  for (let i = 0; i < Nu; i++) {
+    const ui = uArr[i];
+    const r = ui < 0.72
+      ? scale * (0.015 * (1 - ui / 0.72) + 0.013 * (ui / 0.72))
+      : scale * (0.013 + 0.036 * Math.sin(((ui - 0.72) / 0.28) * 0.82 * Math.PI));
+    const colBase = ui < 0.65 ? mix3(cBase, cMid, ui / 0.65) : mix3(cMid, cCup, (ui - 0.65) / 0.35);
+    const ribAmp = 0.04 * smoothstep(0.65, 1.0, ui);
+    for (let j = 0; j < Nv; j++) {
+      const th = (vArr[j] + 1) * Math.PI;
+      const rad = r * (1 + ribAmp * Math.cos(5 * th));
+      const ct = Math.cos(th), st = Math.sin(th);
+      const k = i * Nv + j;
+      posO[k] = [
+        pos[i][0] + rad * (ct * N1[i][0] + st * N2[i][0]),
+        pos[i][1] + rad * (ct * N1[i][1] + st * N2[i][1]),
+        pos[i][2] + rad * (ct * N1[i][2] + st * N2[i][2]),
+      ];
+      const str = 0.94 + 0.06 * Math.cos(5 * th);
+      colO[k] = [colBase[0] * str, colBase[1] * str, colBase[2] * str];
+    }
+  }
+  MESHES.push(uploadGridMesh(Nu, Nv, posO, colO, null, null, {
+    wire_t0, wire_t1, surf_t0, surf_t1,
+    sss: 0.18, spec: 0.20, shiny: 16,
+    wireColor: [0.55, 0.85, 0.48], wireStrideU: 5, wireStrideV: 3,
+  }));
+  return pos[pos.length - 1];
+}
+
+function genBud(tipPos, tipDir, scale, stage, wire_t0, wire_t1, surf_t0, surf_t1) {
+  const basis = buildBasisFromDir(tipDir);
+  const Nu = 20, Nv = 15;
+  const uArr = linspace(0, 1, Nu), vArr = linspace(-1, 1, Nv);
+  const length = (stage === "tight" ? 0.145 : stage === "swelling" ? 0.215 : 0.255) * scale;
+  const rMax = (stage === "tight" ? 0.050 : stage === "swelling" ? 0.078 : 0.094) * scale;
+  const sepalReach = stage === "tight" ? 0.52 : stage === "swelling" ? 0.38 : 0.28;
+
+  const cG = [0.30, 0.42, 0.18], cW = [0.48, 0.15, 0.22];
+  const cBD = [0.82, 0.30, 0.46], cBS = [0.93, 0.58, 0.70], cBT = [0.97, 0.76, 0.84];
+  const posO = new Array(Nu * Nv), colO = new Array(Nu * Nv);
+
+  for (let i = 0; i < Nu; i++) {
+    const ui = uArr[i];
+    const env = Math.pow(Math.max(0, Math.sin(Math.PI * Math.pow(ui, 0.62))), 0.82);
+    for (let j = 0; j < Nv; j++) {
+      const th = (vArr[j] + 1) * Math.PI;
+      const imb = 1 + 0.065 * Math.cos(5 * th + 1.8 * ui) * smoothstep(0.15, 0.90, ui);
+      let rp = rMax * env * imb;
+      if (stage === "cracking") {
+        rp += 0.015 * scale * Math.pow(smoothstep(0.78, 1.0, ui), 1.5) * (0.6 + 0.4 * Math.cos(5 * th));
+      }
+      const lp = [rp * Math.cos(th), length * ui, rp * Math.sin(th)];
+      const k = i * Nv + j;
+      posO[k] = v3add(tipPos, applyBasis(basis, lp));
+
+      const lobes = sepalReach + 0.12 * Math.cos(5 * th);
+      const sMask = 1 - smoothstep(lobes - 0.08, lobes + 0.06, ui);
+      const calCol = mix3(cG, cW, smoothstep(0, sepalReach, ui));
+      const pu = clamp((ui - sepalReach * 0.7) / Math.max(1e-4, 1 - sepalReach * 0.7));
+      let pCol = mix3(cBD, cBS, pu);
+      pCol = mix3(pCol, cBT, pu * pu);
+      const vein = 0.94 + 0.06 * Math.cos(15 * th + 2 * ui);
+      const m = mix3(pCol, calCol, sMask);
+      colO[k] = [m[0] * vein, m[1] * vein, m[2] * vein];
+    }
+  }
+  MESHES.push(uploadGridMesh(Nu, Nv, posO, colO, null, null, {
+    wire_t0, wire_t1, surf_t0, surf_t1,
+    sss: 0.32, spec: 0.22, shiny: 22,
+    wireColor: [0.95, 0.58, 0.72], wireStrideU: 5, wireStrideV: 3,
+    anchor: tipPos, scale_t0: surf_t0, scale_t1: surf_t1 + 0.8, scale_init: 0.25,
+  }));
+}
+
+function genSakuraPetal(center, basis, azimuth, scale, maxOpen, tone,
+                        wire_t0, wire_t1, surf_t0, surf_t1, bloom_t0, bloom_t1, seed) {
+  const rng = mulberry32(seed);
+  const Nu = 24, Nv = 17;
+  const uArr = linspace(0, 1, Nu), vArr = linspace(-1, 1, Nv);
+  const lenVar = rnd(rng, 0.95, 1.05), widVar = rnd(rng, 0.94, 1.06);
+  const azJit = rnd(rng, -0.04, 0.04), rollTwist = rnd(rng, -0.07, 0.07);
+  const wavePh = rng() * TAU;
+
+  const length = 0.37 * scale * lenVar;
+  const wMax = 0.148 * scale * widVar;
+
+  let cThroat, cMid, cTip, cVein;
+  if (tone === "somei_yoshino") {
+    cThroat = [0.78, 0.22, 0.40]; cMid = [0.94, 0.68, 0.77]; cTip = [0.98, 0.87, 0.91]; cVein = [0.85, 0.45, 0.58];
+  } else if (tone === "shidare_pink") {
+    cThroat = [0.75, 0.18, 0.36]; cMid = [0.92, 0.57, 0.69]; cTip = [0.97, 0.80, 0.86]; cVein = [0.82, 0.38, 0.52];
+  } else {
+    cThroat = [0.80, 0.26, 0.43]; cMid = [0.95, 0.74, 0.82]; cTip = [0.99, 0.91, 0.94]; cVein = [0.87, 0.50, 0.63];
+  }
+  const cBudBase = [0.74, 0.22, 0.38], cBudTop = [0.92, 0.54, 0.67];
+
+  const posO = new Array(Nu * Nv), posC = new Array(Nu * Nv);
+  const colO = new Array(Nu * Nv), colC = new Array(Nu * Nv);
+
+  const az = azimuth + azJit;
+  const ca = Math.cos(az), sa = Math.sin(az);
+  const tBase = 0.25 + 0.38 * maxOpen;
+  const tMid  = 0.42 + 0.88 * maxOpen;
+  const tTip  = 0.15 + 1.08 * maxOpen;
+  const wScale = 0.55 + 0.45 * maxOpen;
+
+  for (let i = 0; i < Nu; i++) {
+    const ui = uArr[i];
+    const uR = Math.pow(ui, 0.88);
+    const envU = Math.pow(Math.max(0, Math.sin(Math.PI * Math.pow(ui, 0.62))), 0.80);
+    const budLen = 0.22 * scale * lenVar;
+    const budRMax = 0.086 * scale * widVar;
+
+    for (let j = 0; j < Nv; j++) {
+      const vj = vArr[j], av = Math.abs(vj);
+      const thP = vj * 0.84 * Math.PI;
+      const sOval = 0.50 + 0.50 * Math.cos(thP);
+      const lobe = 0.065 * Math.exp(-Math.pow((av - 0.23) / 0.15, 2));
+      const cleft = 0.175 * Math.pow(Math.max(0, 1 - av / 0.17), 1.45);
+      const sEdge = length * Math.max(0.02, sOval + lobe - cleft);
+      const xEdge = wMax * Math.sin(thP) * (1 + 0.14 * Math.cos(thP));
+
+      const sBlade = (1 - uR) * (0.015 * length * (1 - vj * vj)) + uR * sEdge;
+      const xBlade = (1 - uR) * (0.09 * wMax * vj) + uR * xEdge;
+      const sNorm = clamp(sBlade / Math.max(1e-5, length), 0, 1.1);
+      const sNormC = clamp(sNorm, 0, 1);
+      const xNormC = clamp(xBlade / Math.max(1e-5, wMax), -1, 1);
+
+      // Closed bud state
+      const imbR = budRMax * envU * (1 + 0.06 * vj * Math.sin(Math.PI * ui));
+      const wAng = az + vj * 0.74 + 0.18 * ui;
+      const pBud = rotXVec([imbR * Math.cos(wAng), budLen * ui + 0.03 * scale * (1 - ui), imbR * Math.sin(wAng)], -0.28);
+
+      // Open cupped petal state
+      const s01 = smoothstep(0, 0.50, sNorm), s12 = smoothstep(0.45, 1.0, sNorm);
+      const ang = tBase * (1 - s01) + tMid * s01 * (1 - s12) + tTip * s12;
+      const rMid = 0.022 * scale + sBlade * Math.sin(ang * 0.82);
+      const yMid = 0.005 * scale + sBlade * Math.cos(ang * 0.82);
+      const cup = -0.046 * scale * (1.15 - 0.35 * maxOpen) * vj * vj * Math.sin(Math.PI * sNormC);
+      const crease = 0.008 * scale * Math.exp(-Math.pow(vj / 0.16, 2)) * (1 - 0.4 * ui);
+      const ruffle = 0.007 * scale * maxOpen * av * av * smoothstep(0.45, 1.0, ui) * Math.sin(vj * 3.5 * Math.PI + wavePh);
+      const dispN = cup + crease + ruffle;
+      const xFlat = xBlade * wScale;
+      const tw = rollTwist * maxOpen * ui;
+      const ctw = Math.cos(tw), stw = Math.sin(tw);
+      const xTw = xFlat * ctw - dispN * stw;
+      const dnTw = xFlat * stw + dispN * ctw;
+      const Rfin = rMid + dnTw * Math.cos(ang);
+      const Yfin = yMid - dnTw * Math.sin(ang);
+      const pOpen = [Rfin * ca - xTw * sa, Yfin, Rfin * sa + xTw * ca];
+
+      const k = i * Nv + j;
+      posC[k] = v3add(center, applyBasis(basis, pBud));
+      posO[k] = v3add(center, applyBasis(basis, pOpen));
+
+      const thMask = Math.exp(-Math.pow(sNormC / 0.25, 2)) * Math.exp(-Math.pow(xNormC / 0.58, 2));
+      let co = mix3(cMid, cTip, smoothstep(0.12, 0.88, sNormC));
+      co = mix3(co, cThroat, thMask);
+      const fanCoord = xNormC / (0.35 + 0.65 * sNormC);
+      const vPat = Math.pow(0.5 + 0.5 * Math.cos(fanCoord * 7 * Math.PI), 4);
+      const vW = 0.28 * (1 - 0.60 * sNormC) * (1 - 0.35 * xNormC * xNormC) * vPat;
+      co = mix3(co, cVein, vW);
+      const notchB = 0.24 * smoothstep(0.70, 1.0, sNormC) * Math.exp(-Math.pow(xNormC / 0.22, 2));
+      co = mix3(co, cVein, notchB);
+      colO[k] = co;
+      colC[k] = mix3(cBudBase, cBudTop, sNormC);
+    }
+  }
+
+  MESHES.push(uploadGridMesh(Nu, Nv, posO, colO, posC, colC, {
+    wire_t0, wire_t1, surf_t0, surf_t1, bloom_t0, bloom_t1,
+    extraWire: [bloom_t0 - 0.2, bloom_t1],
+    sss: 0.36, spec: 0.20, shiny: 24,
+    wireColor: [0.96, 0.64, 0.76], wireStrideU: 5, wireStrideV: 4,
+    anchor: center, scale_t0: surf_t0, scale_t1: surf_t1 + 0.5, scale_init: 0.35,
+    sway: 0.28,
+  }));
+}
+
+function genSepals(center, basis, rotOff, scale, wire_t0, wire_t1, surf_t0, surf_t1, bloom_t0, bloom_t1) {
+  const Nu = 8, Nv = 5;
+  const uArr = linspace(0, 1, Nu), vArr = linspace(-1, 1, Nv);
+  const length = 0.092 * scale, wMax = 0.034 * scale;
+  const cB = [0.36, 0.42, 0.20], cT = [0.48, 0.16, 0.22];
+  const grids = [];
+  for (let s = 0; s < 5; s++) {
+    const az = rotOff + (s + 0.5) * (TAU / 5);
+    const ca = Math.cos(az), sa = Math.sin(az);
+    const posO = new Array(Nu * Nv), posC = new Array(Nu * Nv), colO = new Array(Nu * Nv);
+    for (let i = 0; i < Nu; i++) {
+      const ui = uArr[i];
+      const angC = 0.45 - 0.18 * ui, angO = 1.08 + 0.45 * ui;
+      const rC = 0.024 * scale + length * ui * Math.sin(angC);
+      const yC = 0.002 * scale + length * ui * Math.cos(angC);
+      const rO = 0.026 * scale + length * ui * Math.sin(angO);
+      const yO = -0.004 * scale + length * ui * Math.cos(angO);
+      const col = mix3(cB, cT, ui);
+      for (let j = 0; j < Nv; j++) {
+        const vj = vArr[j];
+        const xL = wMax * (1 - Math.pow(ui, 1.3)) * (1 - 0.2 * vj * vj) * vj;
+        const pC = rotXVec([rC * ca - xL * sa, yC, rC * sa + xL * ca], -0.28);
+        const pO = [rO * ca - xL * sa, yO, rO * sa + xL * ca];
+        const k = i * Nv + j;
+        posC[k] = v3add(center, applyBasis(basis, pC));
+        posO[k] = v3add(center, applyBasis(basis, pO));
+        colO[k] = col;
+      }
+    }
+    grids.push({ Nu, Nv, posO, posC, colO, delay: 0 });
+  }
+  MESHES.push(mergeGridsToMesh(grids, {
+    wire_t0, wire_t1, surf_t0, surf_t1, bloom_t0, bloom_t1,
+    anchor: center, sss: 0.16, spec: 0.18, shiny: 14,
+    wireColor: [0.68, 0.42, 0.46], sway: 0.05,
+  }));
+}
+
+function genStamensAndPistil(center, basis, scale, wire_t0, wire_t1, surf_t0, surf_t1, bloom_t0, bloom_t1, seed) {
+  const rng = mulberry32(seed);
+  const Nu = 9, Nv = 4;
+  const uArr = linspace(0, 1, Nu), vArr = linspace(-1, 1, Nv);
+  const grids = [];
+
+  // Central pistil
+  {
+    const posO = new Array(Nu * Nv), colO = new Array(Nu * Nv);
+    const cB = [0.52, 0.22, 0.30], cT = [0.62, 0.68, 0.30];
+    for (let i = 0; i < Nu; i++) {
+      const ui = uArr[i];
+      const r = scale * (ui < 0.88 ? 0.0055 : 0.010);
+      const col = mix3(cB, cT, ui);
+      for (let j = 0; j < Nv; j++) {
+        const th = (vArr[j] + 1) * Math.PI;
+        const k = i * Nv + j;
+        posO[k] = v3add(center, applyBasis(basis, [r * Math.cos(th), 0.145 * scale * ui, r * Math.sin(th)]));
+        colO[k] = col;
+      }
+    }
+    grids.push({ Nu, Nv, posO, posC: null, colO, delay: 0 });
+  }
+
+  const cFB = [0.74, 0.18, 0.34], cFT = [0.97, 0.88, 0.91];
+  const whorls = [[18, 0.155, 0.017, 0.50, 0.68], [12, 0.115, 0.012, 0.30, 0.45]];
+  let sIdx = 0;
+  for (const [cnt, lenM, rbM, aLo, aHi] of whorls) {
+    for (let m = 0; m < cnt; m++) {
+      const az = (m / cnt) * TAU + rnd(rng, -0.08, 0.08);
+      const sLen = lenM * scale * rnd(rng, 0.90, 1.10);
+      const r0 = rbM * scale;
+      const fOpen = rnd(rng, aLo, aHi);
+      const fClosed = 0.08 + 0.04 * rng();
+      const ca = Math.cos(az), sa = Math.sin(az);
+      const rDir = [ca, 0, sa];
+
+      const makeFil = (fa) => {
+        const q0 = [r0 * rDir[0], 0.005 * scale, r0 * rDir[2]];
+        const q1 = [(r0 + 0.28 * sLen * Math.sin(fa * 0.7)) * rDir[0], 0.36 * sLen * Math.cos(fa * 0.7), (r0 + 0.28 * sLen * Math.sin(fa * 0.7)) * rDir[2]];
+        const q2 = [(r0 + 0.68 * sLen * Math.sin(fa)) * rDir[0], 0.74 * sLen * Math.cos(fa), (r0 + 0.68 * sLen * Math.sin(fa)) * rDir[2]];
+        const q3 = [(r0 + 0.96 * sLen * Math.sin(fa * 0.92)) * rDir[0], 1.02 * sLen * Math.cos(fa * 0.88), (r0 + 0.96 * sLen * Math.sin(fa * 0.92)) * rDir[2]];
+        const { pos } = evalCubicBezier(q0, q1, q2, q3, uArr);
+        const arr = new Array(Nu * Nv);
+        for (let i = 0; i < Nu; i++) {
+          const rf = 0.0030 * scale * (1 - 0.35 * uArr[i]);
+          for (let j = 0; j < Nv; j++) {
+            const th = (vArr[j] + 1) * Math.PI;
+            arr[i * Nv + j] = v3add(center, applyBasis(basis, [
+              pos[i][0] + rf * Math.cos(th),
+              pos[i][1],
+              pos[i][2] + rf * Math.sin(th),
+            ]));
+          }
+        }
+        return { arr, tip: v3add(center, applyBasis(basis, pos[pos.length - 1])) };
+      };
+      const fO = makeFil(fOpen);
+      const fC = makeFil(fClosed);
+      const colO = new Array(Nu * Nv);
+      for (let i = 0; i < Nu; i++) {
+        const col = mix3(cFB, cFT, smoothstep(0, 0.65, uArr[i]));
+        for (let j = 0; j < Nv; j++) colO[i * Nv + j] = col;
+      }
+      const dly = 0.014 * sIdx++;
+      grids.push({ Nu, Nv, posO: fO.arr, posC: fC.arr, colO, delay: dly });
+      ANTHERS.push({
+        closed: fC.tip, open: fO.tip, anchor: center,
+        rad: Math.max(4.6, 6.2 * scale * rnd(rng, 0.88, 1.12)),
+        t0: surf_t0 + dly, t1: surf_t1 + dly,
+        b0: bloom_t0 + dly, b1: bloom_t1 + dly,
+      });
+    }
+  }
+  MESHES.push(mergeGridsToMesh(grids, {
+    wire_t0, wire_t1, surf_t0, surf_t1, bloom_t0, bloom_t1,
+    anchor: center, sss: 0.32, spec: 0.28, shiny: 22,
+    wireColor: [0.98, 0.84, 0.62], sway: 0.22,
+  }));
+}
+
+function genLeaf(origin, az, tilt, length, width, archDrop, copper, t0) {
+  const Nu = 20, Nv = 11;
+  const uArr = linspace(0, 1, Nu), vArr = linspace(-1, 1, Nv);
+  const cGD = [0.15, 0.35, 0.13], cGM = [0.27, 0.51, 0.19], cV = [0.46, 0.66, 0.27], cCu = [0.52, 0.32, 0.17];
+  const posO = new Array(Nu * Nv), posC = new Array(Nu * Nv), colO = new Array(Nu * Nv);
+
+  const buildAt = (uf, ui, vj, wProf) => {
+    const reach = length * (0.28 + 0.72 * uf) * (0.92 * ui + 0.08 * Math.sin(0.5 * Math.PI * ui));
+    const elev = length * (0.42 * ui - archDrop * (0.4 + 0.6 * uf) * Math.pow(ui, 1.85));
+    const fAng = 1.05 * (1 - uf) + 0.20 * uf;
+    const camber = fAng * width * Math.pow(Math.abs(vj), 1.25) * (1 - 0.35 * ui);
+    let p = [wProf * vj * (0.48 + 0.52 * uf), reach, elev + camber];
+    p = rotYVec(rotXVec(p, tilt), az);
+    return v3add(origin, p);
+  };
+
+  for (let i = 0; i < Nu; i++) {
+    const ui = uArr[i];
+    const baseEnv = Math.pow(Math.max(0, Math.sin(Math.PI * Math.pow(ui, 0.66))), 0.80) * (1 - 0.14 * ui * ui);
+    const cuMix = copper * smoothstep(0.42, 0.95, ui);
+    for (let j = 0; j < Nv; j++) {
+      const vj = vArr[j], av = Math.abs(vj);
+      const serr = 0.068 * Math.sin(ui * 18 * Math.PI) * smoothstep(0.10, 0.94, ui) * Math.pow(av, 2.2);
+      const wProf = width * Math.max(0, baseEnv + serr) + 0.015 * width * Math.pow(1 - ui, 3);
+      const k = i * Nv + j;
+      posC[k] = buildAt(0.18, ui, vj, wProf);
+      posO[k] = buildAt(1.00, ui, vj, wProf);
+
+      const midrib = Math.exp(-Math.pow(vj / 0.09, 2));
+      const pCoord = ui * 7.5 - av * 2.8;
+      const latV = Math.pow(0.5 + 0.5 * Math.cos(pCoord * TAU), 6) * (1 - midrib);
+      let c = mix3(cGD, cGM, smoothstep(0.05, 0.85, ui));
+      c = mix3(c, cCu, cuMix);
+      c = mix3(c, cV, 0.42 * midrib + 0.25 * latV);
+      colO[k] = c;
+    }
+  }
+  MESHES.push(uploadGridMesh(Nu, Nv, posO, colO, posC, colO, {
+    wire_t0: t0 - 0.3, wire_t1: t0 + 1.0, surf_t0: t0, surf_t1: t0 + 1.6,
+    bloom_t0: t0 + 0.1, bloom_t1: t0 + 1.9,
+    anchor: origin, scale_t0: t0, scale_t1: t0 + 2.5, scale_init: 0.30,
+    sss: 0.26, spec: 0.22, shiny: 20,
+    wireColor: [0.58, 0.86, 0.42], wireStrideU: 5, wireStrideV: 3, sway: 0.22,
+  }));
+}
+
+// ============================================================================
+// ASSEMBLE COMPLETE SAKURA SCENE (MATCHING generate_sakura_animation.py)
+// ============================================================================
+function buildScene() {
+  const main = genBranch([-0.68, -2.25, -0.05], [-0.42, -0.95, 0.12], [0.18, 0.25, 0.06], [0.46, 1.52, -0.08],
+    0.105, 0.028, 60, 19, 0.0, 1.8, 0.35, 2.5, [[0.24, 0.22], [0.48, 0.25], [0.72, 0.20]], 11);
+  const mp = main.pos;
+  const idx = (arr, i) => arr[Math.min(arr.length - 1, Math.round(i))];
+
+  const b1 = genBranch(idx(mp, 13.5), v3add(idx(mp, 13.5), [-0.26, 0.24, 0.14]), v3add(idx(mp, 13.5), [-0.48, 0.56, 0.22]), v3add(idx(mp, 13.5), [-0.58, 0.92, 0.18]),
+    0.064, 0.020, 36, 15, 0.75, 2.3, 1.15, 2.9, [[0.45, 0.18]], 22);
+  const b2 = genBranch(idx(mp, 27.8), v3add(idx(mp, 27.8), [0.28, 0.16, 0.16]), v3add(idx(mp, 27.8), [0.52, 0.34, 0.20]), v3add(idx(mp, 27.8), [0.66, 0.62, 0.12]),
+    0.056, 0.018, 34, 15, 1.05, 2.6, 1.45, 3.2, [[0.52, 0.16]], 33);
+  const b3 = genBranch(idx(mp, 41.2), v3add(idx(mp, 41.2), [-0.20, 0.28, 0.10]), v3add(idx(mp, 41.2), [-0.42, 0.56, 0.14]), v3add(idx(mp, 41.2), [-0.54, 0.88, 0.08]),
+    0.046, 0.016, 32, 13, 1.35, 2.85, 1.75, 3.45, [[0.48, 0.15]], 44);
+  const b4 = genBranch(idx(mp, 19.5), v3add(idx(mp, 19.5), [0.22, -0.04, 0.12]), v3add(idx(mp, 19.5), [0.42, 0.02, 0.18]), v3add(idx(mp, 19.5), [0.56, 0.16, 0.14]),
+    0.044, 0.016, 28, 13, 1.50, 3.0, 1.90, 3.6, null, 55);
+  const b5 = genBranch(idx(mp, 33.0), v3add(idx(mp, 33.0), [-0.15, 0.22, -0.22]), v3add(idx(mp, 33.0), [-0.28, 0.52, -0.38]), v3add(idx(mp, 33.0), [-0.34, 0.84, -0.46]),
+    0.040, 0.015, 28, 13, 1.65, 3.15, 2.05, 3.75, null, 66);
+
+  const buds = [
+    [idx(b1.pos, 31), [-0.12, 0.16, 0.08], [-0.55, 0.72, 0.42], 0.95, "cracking", 3.1],
+    [idx(b1.pos, 34), [-0.06, 0.18, -0.04], [-0.35, 0.88, -0.15], 0.84, "swelling", 3.3],
+    [idx(b2.pos, 29), [0.16, 0.14, 0.06], [0.68, 0.62, 0.38], 0.92, "cracking", 3.4],
+    [idx(b2.pos, 32), [0.14, 0.18, -0.05], [0.55, 0.80, -0.22], 0.78, "tight", 3.6],
+    [idx(b3.pos, 27), [-0.14, 0.18, 0.06], [-0.58, 0.76, 0.28], 0.90, "swelling", 3.7],
+    [idx(b3.pos, 30), [-0.08, 0.20, -0.02], [-0.32, 0.92, -0.12], 0.76, "tight", 3.9],
+    [idx(mp, 55),     [0.10, 0.20, 0.04], [0.38, 0.88, 0.25], 0.94, "cracking", 4.0],
+    [idx(mp, 58),     [0.06, 0.22, -0.04], [0.24, 0.95, -0.18], 0.80, "swelling", 4.2],
+    [idx(b4.pos, 25), [0.16, 0.06, 0.08], [0.78, 0.35, 0.52], 0.86, "swelling", 4.3],
+    [idx(b5.pos, 25), [-0.10, 0.18, -0.08], [-0.42, 0.82, -0.38], 0.85, "cracking", 4.4],
+  ];
+  for (const [orig, off, dir, sc, stage, t0] of buds) {
+    const d = v3norm(dir);
+    const q3 = v3add(orig, off);
+    const q1 = v3add(orig, v3add(v3scale(off, 0.35), [0, 0.03, 0.02]));
+    const q2 = v3add(orig, v3sub(v3scale(off, 0.70), v3scale(d, 0.04)));
+    const tip = genPedicel(orig, q1, q2, q3, sc, t0, t0 + 1.0, t0 + 0.25, t0 + 1.35);
+    genBud(tip, d, sc, stage, t0 + 0.45, t0 + 1.6, t0 + 0.75, t0 + 2.1);
+  }
+
+  const flowers = [
+    { node: idx(mp, 30),     off: [-0.04, 0.14, 0.26], dir: [0.08, 0.22, 0.97],  sc: 1.15, open: 1.00, tone: "somei_yoshino", rot: 0.18, ped: 3.2, pet: 6.2, sta: 10.0, seed: 301 },
+    { node: idx(mp, 27),     off: [-0.26, -0.02, 0.22], dir: [-0.36, 0.18, 0.91], sc: 1.04, open: 0.96, tone: "shidare_pink", rot: 0.82, ped: 3.4, pet: 6.5, sta: 10.2, seed: 310 },
+    { node: idx(b1.pos, 18), off: [-0.14, 0.12, 0.22], dir: [-0.28, 0.28, 0.92], sc: 1.08, open: 0.98, tone: "shidare_pink", rot: 0.45, ped: 3.5, pet: 6.8, sta: 10.4, seed: 320 },
+    { node: idx(b1.pos, 25), off: [-0.18, 0.08, 0.16], dir: [-0.55, 0.34, 0.76], sc: 0.94, open: 0.90, tone: "somei_yoshino", rot: 1.10, ped: 3.7, pet: 7.1, sta: 10.6, seed: 330 },
+    { node: idx(b2.pos, 15), off: [0.12, 0.14, 0.22],  dir: [0.32, 0.26, 0.91],  sc: 1.10, open: 1.00, tone: "ivory_blush",  rot: -0.25, ped: 3.6, pet: 7.0, sta: 10.5, seed: 340 },
+    { node: idx(b2.pos, 24), off: [0.18, 0.06, 0.16],  dir: [0.58, 0.22, 0.78],  sc: 0.95, open: 0.92, tone: "somei_yoshino", rot: 0.60, ped: 3.8, pet: 7.3, sta: 10.8, seed: 350 },
+    { node: idx(mp, 40.5),   off: [0.08, 0.12, 0.22],  dir: [0.18, 0.32, 0.93],  sc: 1.06, open: 0.96, tone: "somei_yoshino", rot: 0.35, ped: 3.9, pet: 7.5, sta: 10.9, seed: 360 },
+    { node: idx(b3.pos, 18), off: [-0.12, 0.14, 0.20], dir: [-0.30, 0.36, 0.88], sc: 1.02, open: 0.95, tone: "shidare_pink", rot: 0.95, ped: 4.0, pet: 7.7, sta: 11.1, seed: 370 },
+    { node: idx(mp, 18),     off: [0.06, -0.06, 0.24], dir: [0.16, -0.14, 0.98], sc: 1.02, open: 0.96, tone: "ivory_blush",  rot: 0.52, ped: 3.5, pet: 6.7, sta: 10.3, seed: 380 },
+    { node: idx(b4.pos, 17), off: [0.14, -0.04, 0.20], dir: [0.46, -0.10, 0.88], sc: 0.94, open: 0.88, tone: "somei_yoshino", rot: -0.40, ped: 4.1, pet: 7.9, sta: 11.3, seed: 390 },
+    { node: idx(mp, 49),     off: [0.14, 0.10, 0.18],  dir: [0.38, 0.35, 0.86],  sc: 0.94, open: 0.90, tone: "ivory_blush",  rot: 0.12, ped: 4.2, pet: 8.1, sta: 11.4, seed: 400 },
+    { node: idx(b5.pos, 14), off: [-0.10, 0.12, -0.10], dir: [-0.25, 0.28, 0.92], sc: 0.95, open: 0.94, tone: "shidare_pink", rot: 0.30, ped: 4.1, pet: 7.8, sta: 11.2, seed: 410 },
+    { node: idx(b5.pos, 21), off: [0.08, 0.14, -0.12], dir: [0.18, 0.32, 0.93],  sc: 0.88, open: 0.90, tone: "somei_yoshino", rot: 0.75, ped: 4.3, pet: 8.0, sta: 11.4, seed: 420 },
+  ];
+
+  for (const f of flowers) {
+    const d = v3norm(f.dir);
+    const q3 = v3add(f.node, f.off);
+    const q1 = v3add(f.node, v3add(v3scale(f.off, 0.36), [0, 0.04, 0.02]));
+    const q2 = v3add(f.node, v3sub(v3scale(f.off, 0.72), v3scale(d, 0.05)));
+    const center = genPedicel(f.node, q1, q2, q3, f.sc, f.ped, f.ped + 1.1, f.ped + 0.3, f.ped + 1.5);
+    const basis = buildBasisFromDir(d);
+    genSepals(center, basis, f.rot, f.sc, f.ped + 0.55, f.ped + 1.35, f.ped + 0.75, f.ped + 1.55, f.pet, f.pet + 2.0);
+
+    const bf = f.ped + 0.55;
+    for (let k = 0; k < 5; k++) {
+      const az = f.rot + k * (TAU / 5);
+      const pd = 0.25 * k;
+      genSakuraPetal(center, basis, az, f.sc, f.open, f.tone,
+        bf + 0.05 * k, bf + 0.95 + 0.05 * k,
+        bf + 0.20 + 0.05 * k, bf + 1.25 + 0.05 * k,
+        f.pet + pd, f.pet + pd + 2.5, f.seed + k);
+    }
+    genStamensAndPistil(center, basis, f.sc, f.sta - 0.3, f.sta + 1.0, f.sta, f.sta + 1.5, f.sta + 0.1, f.sta + 2.0, f.seed + 50);
+  }
+
+  const leaves = [
+    [idx(mp, 10.5),  0.78, 0.32, 0.44, 0.17, 0.24, 0.32, 10.0],
+    [idx(mp, 15.8), -1.18, 0.28, 0.48, 0.18, 0.26, 0.24, 10.2],
+    [idx(mp, 23.2),  0.95, 0.35, 0.46, 0.17, 0.25, 0.28, 10.4],
+    [idx(mp, 35.2), -1.35, 0.30, 0.44, 0.16, 0.22, 0.38, 10.6],
+    [idx(mp, 45.8),  0.82, 0.26, 0.40, 0.15, 0.20, 0.50, 10.8],
+    [idx(mp, 52.5), -0.92, 0.22, 0.35, 0.13, 0.18, 0.60, 11.0],
+    [idx(b1.pos, 10.5), -1.85, 0.30, 0.44, 0.16, 0.24, 0.28, 10.3],
+    [idx(b1.pos, 22),    0.45, 0.25, 0.40, 0.15, 0.22, 0.42, 10.5],
+    [idx(b1.pos, 29),   -1.45, 0.22, 0.34, 0.13, 0.18, 0.56, 10.9],
+    [idx(b2.pos, 10),    1.25, 0.32, 0.44, 0.16, 0.24, 0.28, 10.4],
+    [idx(b2.pos, 21),   -0.55, 0.28, 0.40, 0.15, 0.20, 0.44, 10.7],
+    [idx(b2.pos, 27.5),  1.55, 0.24, 0.34, 0.13, 0.18, 0.58, 11.0],
+    [idx(b3.pos, 12),   -1.50, 0.28, 0.40, 0.15, 0.22, 0.38, 10.8],
+    [idx(b3.pos, 23),    0.65, 0.24, 0.35, 0.13, 0.18, 0.54, 11.1],
+    [idx(b4.pos, 11),    1.40, 0.34, 0.38, 0.14, 0.22, 0.35, 10.6],
+    [idx(b4.pos, 22),   -0.65, 0.26, 0.34, 0.13, 0.18, 0.52, 11.0],
+  ];
+  for (const [orig, az, tilt, len, wid, arch, cop, t0] of leaves) {
+    genLeaf(orig, az, tilt, len, wid, arch, cop, t0);
+  }
+}
+
+buildScene();
+
+// Canonical notched drifting Sakura petal mesh
+function buildDrifterMesh() {
+  const Nu = 12, Nv = 11;
+  const uArr = linspace(0, 1, Nu), vArr = linspace(-1, 1, Nv);
+  const length = 0.22, wMax = 0.095;
+  const cB = [0.92, 0.62, 0.73], cT = [0.98, 0.88, 0.92];
+  const posO = new Array(Nu * Nv), colO = new Array(Nu * Nv);
+  for (let i = 0; i < Nu; i++) {
+    const ui = uArr[i], uR = Math.pow(ui, 0.88);
+    const col = mix3(cB, cT, ui);
+    for (let j = 0; j < Nv; j++) {
+      const vj = vArr[j], av = Math.abs(vj);
+      const thP = vj * 0.84 * Math.PI;
+      const sOval = 0.50 + 0.50 * Math.cos(thP);
+      const lobe = 0.065 * Math.exp(-Math.pow((av - 0.23) / 0.15, 2));
+      const cleft = 0.175 * Math.pow(Math.max(0, 1 - av / 0.17), 1.45);
+      const sEdge = length * Math.max(0.02, sOval + lobe - cleft);
+      const xEdge = wMax * Math.sin(thP) * (1 + 0.14 * Math.cos(thP));
+      const sBlade = (1 - uR) * (0.015 * length * (1 - vj * vj)) + uR * sEdge;
+      const xLoc = (1 - uR) * (0.09 * wMax * vj) + uR * xEdge;
+      const yLoc = sBlade - 0.5 * length;
+      const zLoc = -0.022 * Math.pow(xLoc / wMax, 2) + 0.014 * Math.pow(sBlade / length - 0.5, 2);
+      posO[i * Nv + j] = [xLoc, yLoc, zLoc];
+      colO[i * Nv + j] = col;
+    }
+  }
+  return uploadGridMesh(Nu, Nv, posO, colO, null, null, {
+    wire_t0: 0, wire_t1: 0, surf_t0: 0, surf_t1: 0,
+    sss: 0.42, spec: 0.22, shiny: 22,
+  });
+}
+const DRIFTER_MESH = buildDrifterMesh();
+
+const drifterRng = mulberry32(777);
+const DRIFTERS = [];
+for (let i = 0; i < 28; i++) {
+  DRIFTERS.push({
+    tSpawn: rnd(drifterRng, 11.4, 14.2),
+    start: [rnd(drifterRng, -0.85, 0.90), rnd(drifterRng, 0.4, 1.85), rnd(drifterRng, -0.45, 0.55)],
+    vel: [rnd(drifterRng, 0.08, 0.22) * (i % 2 === 0 ? 1 : -0.8), rnd(drifterRng, -0.26, -0.14), rnd(drifterRng, -0.06, 0.08)],
+    rates: [rnd(drifterRng, 1.1, 2.4), rnd(drifterRng, 1.1, 2.4), rnd(drifterRng, 1.1, 2.4)],
+    phases: [drifterRng() * TAU, drifterRng() * TAU, drifterRng() * TAU],
+    scale: rnd(drifterRng, 0.72, 1.18),
+    extra: false,
+  });
+}
+
+// Ambient floating bokeh dust
+const ambRng = mulberry32(108);
+const AMB_DUST = [];
+for (let i = 0; i < 64; i++) {
+  AMB_DUST.push({
+    pos: [rnd(ambRng, -1.25, 1.25), rnd(ambRng, -1.8, 1.9), rnd(ambRng, -1.0, 0.9)],
+    phase: ambRng() * TAU,
+    size: (3.2 + 5.6 * (i % 3)),
+  });
+}
+
+// Dynamic point buffers (reused each frame)
+const antherVBO = gl.createBuffer();
+const bokehVBO  = gl.createBuffer();
+const antherData = new Float32Array(ANTHERS.length * 8);
+const bokehData  = new Float32Array(AMB_DUST.length * 8);
+
+// ============================================================================
+// INTERACTION & PLAYBACK STATE
+// ============================================================================
+let started = false;
+let paused = false;
+let animTime = 0;
+let idleTime = 0;
+let lastNow = performance.now();
+
+const overlay = document.getElementById("start-overlay");
+const dedication = document.getElementById("dedication");
+const controls = document.getElementById("controls");
+const btnPause = document.getElementById("btn-pause");
+const btnReplay = document.getElementById("btn-replay");
+
+const pointer = { x: 0, y: 0, tx: 0, ty: 0 };
+addEventListener("pointermove", e => {
+  pointer.tx = (e.clientX / Math.max(1, innerWidth)) * 2 - 1;
+  pointer.ty = (e.clientY / Math.max(1, innerHeight)) * 2 - 1;
+});
+
+function spawnTapPetals(clientX, clientY) {
+  const nx = (clientX / Math.max(1, innerWidth)) * 2 - 1;
+  const ny = -(clientY / Math.max(1, innerHeight)) * 2 + 1;
+  for (let i = 0; i < 4; i++) {
+    const a = Math.random() * TAU;
+    DRIFTERS.push({
+      tSpawn: animTime,
+      start: [nx * 1.1 + (Math.random() - 0.5) * 0.16, ny * 1.3 + 0.12 + (Math.random() - 0.5) * 0.12, (Math.random() - 0.5) * 0.45],
+      vel: [Math.cos(a) * (0.14 + Math.random() * 0.18), -0.22 - Math.random() * 0.18, (Math.random() - 0.5) * 0.14],
+      rates: [1.4 + Math.random() * 2.0, 1.4 + Math.random() * 2.0, 1.4 + Math.random() * 2.0],
+      phases: [Math.random() * TAU, Math.random() * TAU, Math.random() * TAU],
+      scale: 0.72 + Math.random() * 0.48,
+      extra: true,
+      life: 6.5,
+    });
+  }
+  // Cap dynamic tap petals so memory stays flat
+  if (DRIFTERS.length > 84) {
+    const idxExtra = DRIFTERS.findIndex(d => d.extra);
+    if (idxExtra >= 0) DRIFTERS.splice(idxExtra, 1);
+  }
+}
+
+// ============================================================================
+// BACKGROUND MUSIC ENGINE (CUSTOM MP3 OR BUILT-IN SAKURA AMBIENT SYNTH)
+// ============================================================================
+// Optional: set this to your own audio file path (e.g. "music.mp3").
+// Leave empty ("") to use the built-in serene Japanese pentatonic soundtrack.
+const CUSTOM_AUDIO_SRC = "music.mp3";
+
+const audioEngine = (() => {
+  let ctx = null;
+  let master = null;
+  let reverb = null;
+  let delayIn = null;
+  let padGain = null;
+  let padTimer = null;
+  let noteTimer = null;
+  let customEl = null;
+  let useCustom = false;
+  let muted = false;
+  let playing = false;
+  let stepIdx = 0;
+  let chordIdx = 0;
+
+  // D Hirajoshi / Sakura-inspired pentatonic frequencies (Hz)
+  const CHORDS = [
+    [146.83, 220.00, 293.66, 349.23], // Dm feel
+    [116.54, 174.61, 233.08, 329.63], // Bbmaj7#11 air
+    [174.61, 220.00, 261.63, 349.23], // F warm glow
+    [164.81, 220.00, 293.66, 329.63], // Em/A twilight resolve
+  ];
+  const MELODY = [
+    587.33, 659.25, 698.46, 0,      880.00, 698.46, 659.25, 587.33,
+    466.16, 0,      587.33, 659.25, 440.00, 0,      523.25, 0,
+    587.33, 698.46, 880.00, 932.33, 880.00, 0,      698.46, 659.25,
+    587.33, 0,      440.00, 587.33, 659.25, 0,      0,      0,
+  ];
+  const TAP_NOTES = [587.33, 659.25, 698.46, 880.00, 932.33, 1174.66];
+
+  function createReverbIR(audioCtx, seconds = 3.2, decay = 2.6) {
+    const len = Math.floor(audioCtx.sampleRate * seconds);
+    const buf = audioCtx.createBuffer(2, len, audioCtx.sampleRate);
+    for (let ch = 0; ch < 2; ch++) {
+      const data = buf.getChannelData(ch);
+      for (let i = 0; i < len; i++) {
+        data[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, decay);
+      }
+    }
+    return buf;
+  }
+
+  function initCtx() {
+    if (ctx) return true;
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return false;
+    ctx = new AC();
+
+    master = ctx.createGain();
+    master.gain.setValueAtTime(0.0001, ctx.currentTime);
+    master.connect(ctx.destination);
+
+    // Gentle stereo-feeling reverb bus
+    reverb = ctx.createConvolver();
+    reverb.buffer = createReverbIR(ctx);
+    const revGain = ctx.createGain();
+    revGain.gain.value = 0.42;
+    reverb.connect(revGain);
+    revGain.connect(master);
+
+    // Soft twilight echo delay bus
+    delayIn = ctx.createGain();
+    const delay = ctx.createDelay(1.0);
+    delay.delayTime.value = 0.46;
+    const fb = ctx.createGain();
+    fb.gain.value = 0.32;
+    const dFilt = ctx.createBiquadFilter();
+    dFilt.type = "lowpass";
+    dFilt.frequency.value = 1800;
+    delayIn.connect(delay);
+    delay.connect(dFilt);
+    dFilt.connect(fb);
+    fb.connect(delay);
+    dFilt.connect(reverb);
+    dFilt.connect(master);
+
+    padGain = ctx.createGain();
+    padGain.gain.value = 0.24;
+    const padFilt = ctx.createBiquadFilter();
+    padFilt.type = "lowpass";
+    padFilt.frequency.value = 720;
+    padGain.connect(padFilt);
+    padFilt.connect(reverb);
+    padFilt.connect(master);
+
+    return true;
+  }
+
+  function playPadChord() {
+    if (!ctx || !playing) return;
+    const now = ctx.currentTime;
+    const chord = CHORDS[chordIdx % CHORDS.length];
+    chordIdx++;
+    const dur = 7.4;
+
+    for (const freq of chord) {
+      for (const det of [-5, 5]) {
+        const osc = ctx.createOscillator();
+        const g = ctx.createGain();
+        osc.type = det < 0 ? "sine" : "triangle";
+        osc.frequency.setValueAtTime(freq, now);
+        osc.detune.setValueAtTime(det, now);
+        g.gain.setValueAtTime(0.0001, now);
+        g.gain.linearRampToValueAtTime(0.065, now + 2.1);
+        g.gain.linearRampToValueAtTime(0.050, now + dur - 2.0);
+        g.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+        osc.connect(g);
+        g.connect(padGain);
+        osc.start(now);
+        osc.stop(now + dur + 0.05);
+      }
+    }
+  }
+
+  function playPluck(freq, vol = 0.12, dur = 3.2, panVal = 0) {
+    if (!ctx || !freq) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const overtone = ctx.createOscillator();
+    const filt = ctx.createBiquadFilter();
+    const env = ctx.createGain();
+
+    osc.type = "triangle";
+    osc.frequency.setValueAtTime(freq, now);
+    overtone.type = "sine";
+    overtone.frequency.setValueAtTime(freq * 2, now);
+
+    const oGain = ctx.createGain();
+    oGain.gain.setValueAtTime(0.22, now);
+    oGain.gain.exponentialRampToValueAtTime(0.001, now + 0.65);
+
+    filt.type = "lowpass";
+    filt.frequency.setValueAtTime(2900, now);
+    filt.frequency.exponentialRampToValueAtTime(750, now + dur * 0.75);
+
+    env.gain.setValueAtTime(0.0001, now);
+    env.gain.linearRampToValueAtTime(vol, now + 0.022);
+    env.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+
+    osc.connect(filt);
+    overtone.connect(oGain);
+    oGain.connect(filt);
+    filt.connect(env);
+
+    let out = env;
+    if (ctx.createStereoPanner) {
+      const pan = ctx.createStereoPanner();
+      pan.pan.value = panVal;
+      env.connect(pan);
+      out = pan;
+    }
+    out.connect(master);
+    out.connect(reverb);
+    out.connect(delayIn);
+
+    osc.start(now);
+    overtone.start(now);
+    osc.stop(now + dur + 0.08);
+    overtone.stop(now + dur + 0.08);
+  }
+
+  function startSchedulers() {
+    stopSchedulers();
+    playPadChord();
+    padTimer = setInterval(playPadChord, 6800);
+    const stepMs = 760;
+    const tick = () => {
+      if (!playing) return;
+      const freq = MELODY[stepIdx % MELODY.length];
+      if (freq > 0) {
+        const pan = Math.sin(stepIdx * 0.9) * 0.45;
+        playPluck(freq, 0.095 + (stepIdx % 4 === 0 ? 0.025 : 0), 3.1, pan);
+        // Occasional soft octave shimmer during later bloom
+        if (stepIdx % 8 === 4) {
+          playPluck(freq * 0.5, 0.055, 4.0, -pan * 0.5);
+        }
+      }
+      stepIdx++;
+    };
+    tick();
+    noteTimer = setInterval(tick, stepMs);
+  }
+
+  function stopSchedulers() {
+    if (padTimer) { clearInterval(padTimer); padTimer = null; }
+    if (noteTimer) { clearInterval(noteTimer); noteTimer = null; }
+  }
+
+  function fadeMaster(target, sec = 0.6) {
+    if (!ctx || !master) return;
+    const now = ctx.currentTime;
+    master.gain.cancelScheduledValues(now);
+    master.gain.setValueAtTime(Math.max(0.0001, master.gain.value), now);
+    master.gain.exponentialRampToValueAtTime(Math.max(0.0001, target), now + sec);
+  }
+
+  function startCustom() {
+    if (!CUSTOM_AUDIO_SRC) return false;
+    if (!customEl) {
+      customEl = new Audio(CUSTOM_AUDIO_SRC);
+      customEl.loop = true;
+      customEl.preload = "auto";
+      customEl.volume = 0.65;
+    }
+    customEl.muted = muted;
+    customEl.play().then(() => {
+      useCustom = true;
+    }).catch(() => {
+      useCustom = false;
+      startSynth();
+    });
+    useCustom = true;
+    return true;
+  }
+
+  function startSynth() {
+    if (!initCtx()) return;
+    if (ctx.state === "suspended") ctx.resume().catch(() => {});
+    playing = true;
+    fadeMaster(muted ? 0.0001 : 0.62, 1.8);
+    startSchedulers();
+  }
+
+  return {
+    start() {
+      playing = true;
+      if (!startCustom()) startSynth();
+    },
+    restart() {
+      stepIdx = 0;
+      chordIdx = 0;
+      if (useCustom && customEl) {
+        customEl.currentTime = 0;
+        customEl.muted = muted;
+        customEl.play().catch(() => {});
+      } else {
+        if (!initCtx()) return;
+        if (ctx.state === "suspended") ctx.resume().catch(() => {});
+        playing = true;
+        fadeMaster(muted ? 0.0001 : 0.62, 0.8);
+        startSchedulers();
+      }
+    },
+    setPaused(isPaused) {
+      playing = !isPaused;
+      if (useCustom && customEl) {
+        if (isPaused) customEl.pause();
+        else customEl.play().catch(() => {});
+        return;
+      }
+      if (!ctx) return;
+      if (isPaused) {
+        stopSchedulers();
+        fadeMaster(0.0001, 0.45);
+      } else {
+        if (ctx.state === "suspended") ctx.resume().catch(() => {});
+        fadeMaster(muted ? 0.0001 : 0.62, 0.6);
+        startSchedulers();
+      }
+    },
+    toggleMute() {
+      muted = !muted;
+      if (useCustom && customEl) {
+        customEl.muted = muted;
+      } else if (ctx) {
+        fadeMaster(muted || !playing ? 0.0001 : 0.62, 0.25);
+      }
+      return muted;
+    },
+    playTapChime() {
+      if (muted || !playing || useCustom || !ctx) return;
+      const f = TAP_NOTES[Math.floor(Math.random() * TAP_NOTES.length)];
+      playPluck(f, 0.07, 2.2, (Math.random() - 0.5) * 0.6);
+    },
+  };
+})();
+
+const btnSound = document.getElementById("btn-sound");
+
+function startAnimation() {
+  if (started) return;
+  started = true;
+  paused = false;
+  animTime = 0;
+  overlay.classList.add("hidden");
+  dedication.classList.add("visible");
+  controls.classList.add("visible");
+  btnPause.textContent = "Pause";
+  audioEngine.start();
+}
+
+overlay.addEventListener("click", startAnimation);
+overlay.addEventListener("keydown", e => {
+  if (e.key === "Enter" || e.key === " ") {
+    e.preventDefault();
+    startAnimation();
+  }
+});
+cv.addEventListener("click", e => {
+  if (!started) {
+    startAnimation();
+  } else {
+    spawnTapPetals(e.clientX, e.clientY);
+    audioEngine.playTapChime();
+  }
+});
+
+btnSound.addEventListener("click", e => {
+  e.stopPropagation();
+  const isMuted = audioEngine.toggleMute();
+  btnSound.textContent = isMuted ? "Sound: Off" : "Sound: On";
+});
+btnPause.addEventListener("click", e => {
+  e.stopPropagation();
+  paused = !paused;
+  btnPause.textContent = paused ? "Play" : "Pause";
+  audioEngine.setPaused(paused);
+});
+btnReplay.addEventListener("click", e => {
+  e.stopPropagation();
+  animTime = 0;
+  paused = false;
+  btnPause.textContent = "Pause";
+  for (let i = DRIFTERS.length - 1; i >= 0; i--) {
+    if (DRIFTERS[i].extra) DRIFTERS.splice(i, 1);
+  }
+  audioEngine.restart();
+});
+addEventListener("keydown", e => {
+  if (e.key === " ") {
+    e.preventDefault();
+    if (!started) startAnimation();
+    else {
+      paused = !paused;
+      btnPause.textContent = paused ? "Play" : "Pause";
+      audioEngine.setPaused(paused);
+    }
+  } else if (e.key.toLowerCase() === "r" && started) {
+    btnReplay.click();
+  } else if (e.key.toLowerCase() === "m" && started) {
+    btnSound.click();
+  }
+});
+
+// ============================================================================
+// RESIZE & CAMERA HELPERS
+// ============================================================================
+let DPR = 1;
+function resize() {
+  DPR = Math.min(window.devicePixelRatio || 1, 2);
+  cv.width = Math.max(1, Math.round(innerWidth * DPR));
+  cv.height = Math.max(1, Math.round(innerHeight * DPR));
+  gl.viewport(0, 0, cv.width, cv.height);
+}
+addEventListener("resize", resize);
+resize();
+
+function makeCamRotMat3(elev, az) {
+  const cx = Math.cos(elev), sx = Math.sin(elev);
+  const cy = Math.cos(az),   sy = Math.sin(az);
+  // Rx(elev) * Ry(az) in column-major order
+  return new Float32Array([
+    cy,     sx * sy,  -cx * sy,
+    0,      cx,        sx,
+    sy,    -sx * cy,   cx * cy,
+  ]);
+}
+function makeEulerRotMat3(rx, ry, rz) {
+  const cx = Math.cos(rx), sx = Math.sin(rx);
+  const cy = Math.cos(ry), sy = Math.sin(ry);
+  const cz = Math.cos(rz), sz = Math.sin(rz);
+  // Rz * Ry * Rx in column-major order
+  return new Float32Array([
+    cz * cy,                  sz * cy,                  -sy,
+    cz * sy * sx - sz * cx,   sz * sy * sx + cz * cx,    cy * sx,
+    cz * sy * cx + sz * sx,   sz * sy * cx - cz * sx,    cy * cx,
+  ]);
+}
+
+// ============================================================================
+// MAIN RENDER LOOP
+// ============================================================================
+const I3 = new Float32Array([1,0,0, 0,1,0, 0,0,1]);
+
+function disableAllAttrs() {
+  for (let i = 0; i < 8; i++) gl.disableVertexAttribArray(i);
+}
+
+function bindSolidAttrs(m) {
+  gl.bindBuffer(gl.ARRAY_BUFFER, m.vbo);
+  const S = 21 * 4;
+  gl.enableVertexAttribArray(sLoc.A.aPosO);  gl.vertexAttribPointer(sLoc.A.aPosO,  3, gl.FLOAT, false, S, 0);
+  gl.enableVertexAttribArray(sLoc.A.aNormO); gl.vertexAttribPointer(sLoc.A.aNormO, 3, gl.FLOAT, false, S, 12);
+  gl.enableVertexAttribArray(sLoc.A.aColO);  gl.vertexAttribPointer(sLoc.A.aColO,  3, gl.FLOAT, false, S, 24);
+  gl.enableVertexAttribArray(sLoc.A.aPosC);  gl.vertexAttribPointer(sLoc.A.aPosC,  3, gl.FLOAT, false, S, 36);
+  gl.enableVertexAttribArray(sLoc.A.aNormC); gl.vertexAttribPointer(sLoc.A.aNormC, 3, gl.FLOAT, false, S, 48);
+  gl.enableVertexAttribArray(sLoc.A.aColC);  gl.vertexAttribPointer(sLoc.A.aColC,  3, gl.FLOAT, false, S, 60);
+  gl.enableVertexAttribArray(sLoc.A.aUVD);   gl.vertexAttribPointer(sLoc.A.aUVD,   3, gl.FLOAT, false, S, 72);
+}
+
+function bindWireAttrs(m) {
+  disableAllAttrs();
+  gl.bindBuffer(gl.ARRAY_BUFFER, m.vbo);
+  const S = 21 * 4;
+  gl.enableVertexAttribArray(wLoc.A.aPosO); gl.vertexAttribPointer(wLoc.A.aPosO, 3, gl.FLOAT, false, S, 0);
+  gl.enableVertexAttribArray(wLoc.A.aPosC); gl.vertexAttribPointer(wLoc.A.aPosC, 3, gl.FLOAT, false, S, 36);
+  gl.enableVertexAttribArray(wLoc.A.aUVD);  gl.vertexAttribPointer(wLoc.A.aUVD,  3, gl.FLOAT, false, S, 72);
+}
+
+function bindPtsAttrs(vbo) {
+  disableAllAttrs();
+  gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+  gl.enableVertexAttribArray(pLoc.A.aPos);       gl.vertexAttribPointer(pLoc.A.aPos, 3, gl.FLOAT, false, 32, 0);
+  gl.enableVertexAttribArray(pLoc.A.aCol);       gl.vertexAttribPointer(pLoc.A.aCol, 3, gl.FLOAT, false, 32, 12);
+  gl.enableVertexAttribArray(pLoc.A.aSizeAlpha); gl.vertexAttribPointer(pLoc.A.aSizeAlpha, 2, gl.FLOAT, false, 32, 24);
+}
+
+function render(now) {
+  const dt = Math.min(0.05, Math.max(0, (now - lastNow) / 1000));
+  lastNow = now;
+  idleTime += dt;
+  if (started && !paused) animTime += dt;
+
+  pointer.x += (pointer.tx - pointer.x) * 0.06;
+  pointer.y += (pointer.ty - pointer.y) * 0.06;
+
+  const t = animTime;
+  const pAll = clamp(t / DURATION);
+  const aspect = cv.width / Math.max(1, cv.height);
+  const fy = 1.79 * Math.min(1.0, aspect / 0.68);
+  const fx = fy / aspect;
+
+  // Camera glides up with growth, then gently orbits forever
+  const extraOrbit = Math.max(0, t - DURATION);
+  const az = -0.24
+    + 0.44 * smootherstep(0.0, 0.72, pAll)
+    + 0.16 * Math.sin(clamp((pAll - 0.65) / 0.35) * Math.PI + extraOrbit * 0.28)
+    + pointer.x * 0.22;
+  const elev = 0.04
+    + 0.10 * smootherstep(0.12, 0.65, pAll)
+    - 0.04 * smootherstep(0.72, 1.0, pAll)
+    + pointer.y * 0.12;
+  const camRot = makeCamRotMat3(elev, az);
+  const isPortrait = aspect < 0.9;
+  const yTarget = -0.58 * (1 - smootherstep(0.0, 0.30, pAll))
+    + 0.16 * smootherstep(0.18, 0.65, pAll)
+    + (isPortrait ? 0.34 : 0.0);
+  const xTarget = -0.10 * (1 - smootherstep(0.0, 0.28, pAll)) + 0.02 * smootherstep(0.28, 0.80, pAll);
+  const camTarget = new Float32Array([xTarget, yTarget, 0.06]);
+  const camDist = 4.55 - 0.25 * smootherstep(0.20, 0.88, pAll) + (isPortrait ? 0.55 : 0.0);
+
+  const windAmp = 0.022 * smootherstep(6.5, 14.0, t);
+  const wind = new Float32Array([
+    windAmp * Math.sin(t * 1.45),
+    windAmp * 0.45 * Math.cos(t * 1.15),
+    windAmp * 0.60 * Math.sin(t * 1.25 + 0.8),
+  ]);
+
+  gl.depthMask(true);
+  gl.clearColor(0, 0, 0, 0);
+  gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  gl.enable(gl.DEPTH_TEST);
+  gl.depthFunc(gl.LEQUAL);
+
+  // 1. Solid 3D botanical geometry (only after tap/click starts playback)
+  if (started) {
+    gl.disable(gl.BLEND);
+    gl.useProgram(pSolid);
+    gl.uniformMatrix3fv(sLoc.U.uCamRot, false, camRot);
+    gl.uniform3fv(sLoc.U.uCamTarget, camTarget);
+    gl.uniform1f(sLoc.U.uCamDist, camDist);
+    gl.uniform2f(sLoc.U.uFov, fx, fy);
+    gl.uniform1f(sLoc.U.uTime, t);
+    gl.uniform3fv(sLoc.U.uWind, wind);
+    gl.uniform1f(sLoc.U.uIsDrifter, 0.0);
+    gl.uniformMatrix3fv(sLoc.U.uDriftRot, false, I3);
+    gl.uniform3f(sLoc.U.uDriftPos, 0, 0, 0);
+    gl.uniform1f(sLoc.U.uDriftScale, 1.0);
+    gl.uniform1f(sLoc.U.uAlpha, 1.0);
+
+    for (let i = 0; i < MESHES.length; i++) {
+      const m = MESHES[i];
+      if (t < m.surf_t0) continue;
+      bindSolidAttrs(m);
+      gl.uniform4f(sLoc.U.uTime1, m.wire_t0, m.wire_t1, m.surf_t0, m.surf_t1);
+      gl.uniform4f(sLoc.U.uTime2, m.bloom_t0, m.bloom_t1, m.scale_t0 || 0, m.scale_t1 || 1);
+      gl.uniform3f(sLoc.U.uAnchor, m.anchor[0], m.anchor[1], m.anchor[2]);
+      gl.uniform2f(sLoc.U.uScaleCfg, m.scale_init, m.sway);
+      gl.uniform1f(sLoc.U.uHasScale, m.hasScale);
+      gl.uniform3f(sLoc.U.uMat, m.sss, m.spec, m.shiny);
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, m.ibo);
+      gl.drawElements(gl.TRIANGLES, m.triCount, gl.UNSIGNED_SHORT, 0);
+    }
+
+    // Drifting 3D notched Sakura petals + tap bursts
+    bindSolidAttrs(DRIFTER_MESH);
+    gl.uniform1f(sLoc.U.uIsDrifter, 1.0);
+    gl.uniform3f(sLoc.U.uMat, 0.42, 0.22, 22.0);
+    gl.uniform4f(sLoc.U.uTime1, 0, 1, 0, 1);
+    gl.uniform4f(sLoc.U.uTime2, 0, 1, 0, 1);
+    gl.uniform1f(sLoc.U.uHasScale, 0.0);
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, DRIFTER_MESH.ibo);
+
+    for (let i = DRIFTERS.length - 1; i >= 0; i--) {
+      const d = DRIFTERS[i];
+      const dtD = t - d.tSpawn;
+      if (dtD <= 0) continue;
+      if (d.extra && dtD > d.life) {
+        DRIFTERS.splice(i, 1);
+        continue;
+      }
+      const fadeIn = smootherstep(0, 0.6, dtD);
+      const fadeOut = d.extra ? (1 - smootherstep(d.life - 1.2, d.life, dtD)) : 1.0;
+      const sc = d.scale * fadeIn * fadeOut;
+      if (sc < 0.04) continue;
+      const px = d.start[0] + d.vel[0] * dtD + 0.11 * Math.sin(dtD * 1.9 + d.phases[0]);
+      let py = d.start[1] + d.vel[1] * dtD + 0.04 * Math.cos(dtD * 2.4 + d.phases[1]);
+      if (!d.extra) py = (((py + 1.85) % 3.7) + 3.7) % 3.7 - 1.85;
+      const pz = d.start[2] + d.vel[2] * dtD + 0.08 * Math.sin(dtD * 1.6 + d.phases[2]);
+      const rot = makeEulerRotMat3(
+        dtD * d.rates[0] + d.phases[0],
+        dtD * d.rates[1] + d.phases[1],
+        dtD * d.rates[2] + d.phases[2]
+      );
+      gl.uniform3f(sLoc.U.uDriftPos, px, py, pz);
+      gl.uniformMatrix3fv(sLoc.U.uDriftRot, false, rot);
+      gl.uniform1f(sLoc.U.uDriftScale, sc);
+      gl.drawElements(gl.TRIANGLES, DRIFTER_MESH.triCount, gl.UNSIGNED_SHORT, 0);
+    }
+
+    // 3. Glowing parametric wireframe splines sweeping ahead of solid surfaces
+    const globalWireAlpha = 1.0 - smootherstep(13.0, 14.6, t);
+    if (globalWireAlpha > 0.02) {
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
+      gl.depthMask(false);
+      gl.useProgram(pWire);
+      gl.uniformMatrix3fv(wLoc.U.uCamRot, false, camRot);
+      gl.uniform3fv(wLoc.U.uCamTarget, camTarget);
+      gl.uniform1f(wLoc.U.uCamDist, camDist);
+      gl.uniform2f(wLoc.U.uFov, fx, fy);
+      gl.uniform1f(wLoc.U.uTime, t);
+      gl.uniform3fv(wLoc.U.uWind, wind);
+
+      for (let i = 0; i < MESHES.length; i++) {
+        const m = MESHES[i];
+        if (t < m.wire_t0) continue;
+        const sProg = smootherstep(m.surf_t0, m.surf_t1, t);
+        let vis = 1 - 0.88 * smootherstep(0.55, 1.0, sProg);
+        if (m.extraWire) {
+          const pulse = Math.sin(smootherstep(m.extraWire[0], m.extraWire[1], t) * Math.PI);
+          vis = Math.max(vis, 0.58 * pulse);
+        }
+        const a = globalWireAlpha * vis * 0.42;
+        if (a < 0.02) continue;
+        bindWireAttrs(m);
+        gl.uniform4f(wLoc.U.uTime1, m.wire_t0, m.wire_t1, m.surf_t0, m.surf_t1);
+        gl.uniform4f(wLoc.U.uTime2, m.bloom_t0, m.bloom_t1, m.scale_t0 || 0, m.scale_t1 || 1);
+        gl.uniform3f(wLoc.U.uAnchor, m.anchor[0], m.anchor[1], m.anchor[2]);
+        gl.uniform2f(wLoc.U.uScaleCfg, m.scale_init, m.sway);
+        gl.uniform1f(wLoc.U.uHasScale, m.hasScale);
+        gl.uniform3f(wLoc.U.uWireCol, m.wireColor[0], m.wireColor[1], m.wireColor[2]);
+        gl.uniform1f(wLoc.U.uWireAlpha, a);
+        gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, m.wbo);
+        gl.drawElements(gl.LINES, m.wireCount, gl.UNSIGNED_SHORT, 0);
+      }
+      gl.depthMask(true);
+    }
+
+    // 4. Golden pollen anthers on stamen tips
+    let aCount = 0;
+    for (let i = 0; i < ANTHERS.length; i++) {
+      const an = ANTHERS[i];
+      if (t < an.t0 + (an.t1 - an.t0) * 0.78) continue;
+      const bProg = smootherstep(an.b0, an.b1, t);
+      const sProg = smootherstep(an.t0 + (an.t1 - an.t0) * 0.78, an.t1, t);
+      let px = an.closed[0] + (an.open[0] - an.closed[0]) * bProg;
+      let py = an.closed[1] + (an.open[1] - an.closed[1]) * bProg;
+      let pz = an.closed[2] + (an.open[2] - an.closed[2]) * bProg;
+      const dist = Math.hypot(px - an.anchor[0], py - an.anchor[1], pz - an.anchor[2]);
+      const sw = Math.pow(dist, 1.35) * 0.22;
+      px += sw * wind[0]; py += sw * wind[1]; pz += sw * wind[2];
+      const o = aCount * 8;
+      antherData[o]     = px;
+      antherData[o + 1] = py;
+      antherData[o + 2] = pz;
+      antherData[o + 3] = 0.99;
+      antherData[o + 4] = 0.82;
+      antherData[o + 5] = 0.30;
+      antherData[o + 6] = an.rad * sProg;
+      antherData[o + 7] = 0.95 * sProg;
+      aCount++;
+    }
+    if (aCount > 0) {
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+      gl.useProgram(pPts);
+      gl.uniformMatrix3fv(pLoc.U.uCamRot, false, camRot);
+      gl.uniform3fv(pLoc.U.uCamTarget, camTarget);
+      gl.uniform1f(pLoc.U.uCamDist, camDist);
+      gl.uniform2f(pLoc.U.uFov, fx, fy);
+      gl.uniform1f(pLoc.U.uDpr, DPR);
+      gl.uniform1f(pLoc.U.uSoft, 0.0);
+      bindPtsAttrs(antherVBO);
+      gl.bufferData(gl.ARRAY_BUFFER, antherData.subarray(0, aCount * 8), gl.DYNAMIC_DRAW);
+      gl.drawArrays(gl.POINTS, 0, aCount);
+    }
+  }
+
+  // 5. Atmospheric twinkling bokeh dust (always gently alive even on the tap screen)
+  const bt = started ? t : idleTime;
+  for (let i = 0; i < AMB_DUST.length; i++) {
+    const p = AMB_DUST[i];
+    const py = (((p.pos[1] + 0.14 * bt + 0.07 * Math.sin(bt * 1.3 + p.phase) + 1.8) % 3.7) + 3.7) % 3.7 - 1.8;
+    const px = p.pos[0] + 0.09 * Math.cos(bt + p.phase);
+    const twinkle = (0.30 + 0.70 * (0.5 + 0.5 * Math.sin(bt * 2.2 + p.phase))) * (started ? 0.55 : 0.42);
+    const o = i * 8;
+    bokehData[o]     = px;
+    bokehData[o + 1] = py;
+    bokehData[o + 2] = p.pos[2];
+    bokehData[o + 3] = 0.96;
+    bokehData[o + 4] = 0.73;
+    bokehData[o + 5] = 0.62;
+    bokehData[o + 6] = p.size * (started ? 1.1 : 1.35);
+    bokehData[o + 7] = twinkle;
+  }
+  gl.enable(gl.BLEND);
+  gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
+  gl.depthMask(false);
+  gl.useProgram(pPts);
+  gl.uniformMatrix3fv(pLoc.U.uCamRot, false, camRot);
+  gl.uniform3fv(pLoc.U.uCamTarget, camTarget);
+  gl.uniform1f(pLoc.U.uCamDist, camDist);
+  gl.uniform2f(pLoc.U.uFov, fx, fy);
+  gl.uniform1f(pLoc.U.uDpr, DPR);
+  gl.uniform1f(pLoc.U.uSoft, 1.0);
+  bindPtsAttrs(bokehVBO);
+  gl.bufferData(gl.ARRAY_BUFFER, bokehData, gl.DYNAMIC_DRAW);
+  gl.drawArrays(gl.POINTS, 0, AMB_DUST.length);
+  gl.depthMask(true);
+
+  requestAnimationFrame(render);
+}
+
+requestAnimationFrame(render);
+})();
+</script>
+</body>
+</html>
